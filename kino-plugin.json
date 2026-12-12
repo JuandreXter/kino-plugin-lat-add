@@ -1,7 +1,7 @@
 {
   "id": "lat-add",
   "name": "LAT-ADD",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "apiVersion": 35,
   "entry": "plugin.js",
   "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas, con el servidor directo y su espejo por separado. Pantalla inmersiva con héroe grande y muro de activación beta. Requiere código beta.",

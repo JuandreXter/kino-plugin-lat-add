@@ -1,7 +1,7 @@
 // Genera las dos imágenes de la pantalla y las pega en plugin.js como data URL:
 //
-//   img/scrim.png  degradado negro transparente -> negro: el pie de la portada, para que el
-//                   título se lea sobre cualquier fondo.
+//   img/scrim.png  degradado transparente -> color de fondo del tema (#0B0D1A): el pie de la
+//                   portada, para que el título se lea y la costura con la página no se vea.
 //   img/logo.png   la marca de la píldora y de la barra.
 //
 // plugin.js no puede leer ficheros dentro de Kino, así que las lleva dentro. Este script
@@ -64,7 +64,9 @@ function png(w, h, px) {
   ]);
 }
 
-// --- el scrim: 4 x 256, alfa de 0 a 238 de arriba abajo ---------------------
+// --- el scrim: 4 x 256, transparente arriba y fondo del tema abajo -----------
+
+const FONDO = [11, 13, 26]; // #0B0D1A, theme.background: el último píxel tiene que ser la página
 
 function scrim() {
   const w = 4;
@@ -72,13 +74,13 @@ function scrim() {
   const px = Buffer.alloc(w * h * 4);
   for (let y = 0; y < h; y++) {
     const t = y / (h - 1);
-    // Gamma 1.7: los primeros 100 px casi no tapan la imagen, el último tercio ya es negro.
-    const a = Math.round(238 * Math.pow(t, 1.7));
+    // Gamma 1.7: los primeros 100 px casi no tapan la imagen, el último tercio ya es fondo.
+    const a = Math.round(255 * Math.pow(t, 1.7));
     for (let x = 0; x < w; x++) {
       const o = (y * w + x) * 4;
-      px[o] = 0;
-      px[o + 1] = 0;
-      px[o + 2] = 0;
+      px[o] = FONDO[0];
+      px[o + 1] = FONDO[1];
+      px[o + 2] = FONDO[2];
       px[o + 3] = a;
     }
   }
@@ -137,7 +139,9 @@ function logo() {
       px[o] = sa ? Math.round(sr / sa) : 0;
       px[o + 1] = sa ? Math.round(sg / sa) : 0;
       px[o + 2] = sa ? Math.round(sb / sa) : 0;
-      px[o + 3] = Math.round((sa / (ss * ss)) * 255);
+      // La media de las 16 muestras ya está en 0..255: multiplicarla otra vez la desbordaba
+      // y el byte salía en 1, es decir, invisible.
+      px[o + 3] = Math.round(sa / (ss * ss));
     }
   }
   return { w: size, h: size, px };
