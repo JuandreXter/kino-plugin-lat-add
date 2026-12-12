@@ -12,6 +12,9 @@ const FLAG = JSON.stringify({
 function leer() { if (!existsSync(STORAGE)) return {}; try { return JSON.parse(readFileSync(STORAGE, 'utf8')); } catch { return {}; } }
 function escribir(o) { if (!Object.keys(o).length) { if (existsSync(STORAGE)) unlinkSync(STORAGE); return; } writeFileSync(STORAGE, JSON.stringify(o), 'utf8'); }
 
+// El panel, respondiendo que pide código: la prueba no depende de la red del worker.
+const PANEL = JSON.stringify({ ok: true, id: 'lat-add', active: true, access_mode: 'beta', requires_code: true, install_url: null });
+
 globalThis.kino = {
   secret: (k) => SECRETS[k],
   config: { get: () => undefined },
@@ -22,12 +25,16 @@ globalThis.kino = {
     set: (k, v) => { const s = leer(); s[k] = v; escribir(s); },
     remove: (k) => { const s = leer(); delete s[k]; escribir(s); },
   },
+  // Como Kino: json() sincrónico, el cuerpo leído de una vez.
   async fetch(url, opts) {
+    if (String(url).indexOf('/api/plugin/') >= 0) {
+      return { status: 200, ok: true, headers: {}, json: () => JSON.parse(PANEL), text: () => PANEL };
+    }
     const r = await fetch(url, { method: (opts && opts.method) || 'GET', headers: (opts && opts.headers) || {}, redirect: 'follow' });
     const headers = {};
     for (const [k, v] of r.headers) headers[k.toLowerCase()] = v;
-    let body = null;
-    return { status: r.status, ok: r.ok, headers, json: async () => (body ??= await r.json()), text: async () => (body ??= await r.text()) };
+    const text = await r.text();
+    return { status: r.status, ok: r.ok, headers, json: () => JSON.parse(text), text: () => text };
   },
 };
 
@@ -65,7 +72,7 @@ chk('cine: Kino no se lo come', JSON.stringify(normCine).length > 1000, `${JSON.
 chk('cine: sin avisos del normalizador', avisosCine.length === 0, avisosCine.join(' | '));
 
 const cuenta = (t, tipo) => JSON.stringify(t).toLowerCase().split(`"${tipo}"`).length - 1;
-chk('cine: heroCard sobrevive', cuenta(normCine, 'herocard') >= 1, `n=${cuenta(normCine, 'herocard')}`);
+  chk('cine: el héroe en diapositivas sobrevive', cuenta(normCine, 'pageview') >= 1 && cuenta(normCine, 'stack') >= 1, `pageview=${cuenta(normCine, 'pageview')} stack=${cuenta(normCine, 'stack')}`);
 chk('cine: rieles sobreviven', cuenta(normCine, 'titlerail') >= 4, `n=${cuenta(normCine, 'titlerail')}`);
 chk('cine: immersive se conserva', /"immersive"\s*:\s*true/.test(JSON.stringify(normCine)));
 

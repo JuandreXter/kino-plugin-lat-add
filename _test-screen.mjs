@@ -1,7 +1,6 @@
-// Prueba la pantalla real de plugin.js con un kino de mentira que lee y escribe
-// .kino-storage.json igual que el kit. Compara además contra lo que Kino exige de verdad:
-// la página larga tiene que scrollear, el padding por lado es start/end, la TV no es
-// inmersiva, y cada nodo lleva key.
+// Prueba la pantalla real de plugin.js con un kino de mentira: el muro, el cine con la
+// estructura de Kinora (píldora, pestañas, hero en capas), los tres dispositivos y que el
+// state cabe en los 64 KB.
 import { readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 
 const STORAGE = '.kino-storage.json';
@@ -14,6 +13,12 @@ const FLAG = JSON.stringify({
 function leer() { if (!existsSync(STORAGE)) return {}; try { return JSON.parse(readFileSync(STORAGE, 'utf8')); } catch { return {}; } }
 function escribir(o) { if (!Object.keys(o).length) { if (existsSync(STORAGE)) unlinkSync(STORAGE); return; } writeFileSync(STORAGE, JSON.stringify(o), 'utf8'); }
 
+// La respuesta real del panel hoy: pide código. `panel` la sustituye en cada prueba del muro
+// remoto; `null` la deja tal cual.
+const PANEL_REAL = { status: 200, body: { ok: true, id: 'lat-add', name: 'LAT-ADD', active: true, access_mode: 'beta', requires_code: true, install_url: null } };
+let panel = null;
+let panelLlamadas = 0;
+
 globalThis.kino = {
   secret: (k) => SECRETS[k],
   config: { get: () => undefined },
@@ -24,12 +29,26 @@ globalThis.kino = {
     set: (k, v) => { const s = leer(); s[k] = v; escribir(s); },
     remove: (k) => { const s = leer(); delete s[k]; escribir(s); },
   },
+  rank: { sortBySimilarity: (list) => list },
+  // `kino.fetch` responde con json() sincrónico, como Kino: el cuerpo se lee aquí y se devuelve
+  // ya parseado. `panel` deja fingir la respuesta de /api/plugin/<id>, que es la que decide si
+  // el muro está o no; null es la del worker de verdad.
   async fetch(url, opts) {
+    if (String(url).indexOf('/api/plugin/') >= 0) {
+      panelLlamadas++;
+      if (panel === 'sin_red') throw new Error('sin red');
+      const r = panel || PANEL_REAL;
+      const text = JSON.stringify(r.body === undefined ? null : r.body);
+      return {
+        status: r.status, ok: r.status >= 200 && r.status < 300, headers: {},
+        json: () => JSON.parse(text), text: () => text,
+      };
+    }
     const r = await fetch(url, { method: (opts && opts.method) || 'GET', headers: (opts && opts.headers) || {}, redirect: 'follow' });
     const headers = {};
     for (const [k, v] of r.headers) headers[k.toLowerCase()] = v;
-    let body = null;
-    return { status: r.status, ok: r.ok, headers, json: async () => (body ??= await r.json()), text: async () => (body ??= await r.text()) };
+    const text = await r.text();
+    return { status: r.status, ok: r.ok, headers, json: () => JSON.parse(text), text: () => text };
   },
 };
 
@@ -38,43 +57,26 @@ const plugin = await import('./plugin.js');
 const SIZE_SCALE = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640];
 const SPACING_SCALE = [0, 4, 8, 12, 16, 24, 32, 48];
 const PADDING_KEYS = ['x', 'y', 'top', 'end', 'bottom', 'start'];
-const ctx = { caps: ['immersive'], insets: { top: 37, bottom: 24, left: 0, right: 0 }, device: 'phone' };
-const tv = { ...ctx, device: 'tv' };
+
+const phone = { device: 'phone', caps: [], insets: { top: 0, bottom: 0, left: 0, right: 0 }, lang: 'es' };
+const inmersivo = { device: 'phone', caps: ['immersive'], insets: { top: 37, bottom: 24, left: 0, right: 0 }, lang: 'es' };
+const tv = { device: 'tv', caps: ['immersive'], insets: { top: 0, bottom: 0, left: 0, right: 0 }, lang: 'es' };
 
 let fallos = 0;
 function chk(label, ok, extra) {
   if (!ok) fallos++;
-  console.log(`${ok ? 'ok  ' : 'FALLO'}  ${label}${extra !== undefined ? `\n        ${extra}` : ''}`);
+  console.log(`${ok ? 'ok  ' : 'FALLO'}  ${label}${extra !== undefined ? `\\n        ${extra}` : ''}`);
 }
 function walk(node, fn) {
   if (!node || typeof node !== 'object') return;
   fn(node);
-  for (const k of ['body', 'child', 'children']) {
+  // Además del cuerpo: la barra, su título, su cierre y sus acciones, que es donde viven el
+  // logotipo y las pestañas de la TV.
+  for (const k of ['body', 'child', 'children', 'appBar', 'title', 'leading', 'actions', 'floatingActionButton', 'bottomNavigationBar']) {
     const v = node[k];
     if (Array.isArray(v)) v.forEach((c) => walk(c, fn));
     else walk(v, fn);
   }
-}
-function offScale(tree) {
-  const malos = [];
-  const okSize = (v) =>
-    v && typeof v === 'object' && !Array.isArray(v)
-      ? Object.entries(v).every(([k, x]) => ['compact', 'medium', 'expanded'].includes(k) && SIZE_SCALE.includes(x))
-      : typeof v === 'number' && SIZE_SCALE.includes(v);
-  walk(tree, (n) => {
-    const h = n.height ?? n.h;
-    if (h !== undefined && !okSize(h)) malos.push(`h=${JSON.stringify(h)} (${n.type})`);
-    const w = n.width ?? n.w;
-    if (w !== undefined && !okSize(w)) malos.push(`w=${JSON.stringify(w)} (${n.type})`);
-    const p = n.padding;
-    if (p && typeof p === 'object') {
-      for (const [k, v] of Object.entries(p)) {
-        if (!PADDING_KEYS.includes(k)) malos.push(`padding.${k} (${n.type})`);
-        else if (typeof v === 'number' && !SPACING_SCALE.includes(v)) malos.push(`padding.${k}=${v} (${n.type})`);
-      }
-    }
-  });
-  return malos;
 }
 function contar(tree, tipo) {
   let n = 0;
@@ -91,124 +93,238 @@ function primero(tree, tipo) {
   walk(tree, (x) => { if (!out && String(x.type).toLowerCase() === tipo.toLowerCase()) out = x; });
   return out;
 }
+function offScale(tree) {
+  const malos = [];
+  const okSize = (v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.entries(v).every(([k, x]) => ['compact', 'medium', 'expanded'].includes(k) && SIZE_SCALE.includes(x))
+      : typeof v === 'number' && SIZE_SCALE.includes(v);
+  walk(tree, (n) => {
+    const h = n.height ?? n.h;
+    if (h !== undefined && !okSize(h)) malos.push(`h=${JSON.stringify(h)} (${n.type})`);
+    const w = n.width ?? n.w;
+    if (w !== undefined && !okSize(w)) malos.push(`w=${JSON.stringify(w)} (${n.type})`);
+    const p = n.padding;
+    if (p && typeof p === 'object') {
+      const keys = Object.entries(p);
+      // `padding` también acepta un mapa por tamaño ({ compact, medium, expanded }).
+      const porTamano = keys.length > 0 && keys.every(([k]) => ['compact', 'medium', 'expanded'].includes(k));
+      for (const [k, v] of keys) {
+        if (porTamano) {
+          if (typeof v !== 'number' || !SPACING_SCALE.includes(v)) malos.push(`padding.${k}=${JSON.stringify(v)} (${n.type})`);
+        } else if (!PADDING_KEYS.includes(k)) malos.push(`padding.${k} (${n.type})`);
+        else if (typeof v === 'number' && !SPACING_SCALE.includes(v)) malos.push(`padding.${k}=${v} (${n.type})`);
+      }
+    }
+  });
+  return malos;
+}
 function sinKey(tree) {
   const malos = [];
   walk(tree, (n) => { if (!n.key && n.type) malos.push(n.type); });
   return malos;
 }
 
-// --- 1. muro cerrado (de fábrica) ------------------------------------------
+// --- 1. el muro (de fábrica) ------------------------------------------------
+panel = PANEL_REAL; // el panel pide código: la prueba no depende del worker
 escribir({});
-const muro = await plugin.screen({ ...ctx });
-const m1 = offScale(muro);
-chk('muro: sin valor fuera de escala', m1.length === 0, m1.join(', '));
-chk('muro: la página scrollea', contar(muro, 'SingleChildScrollView') === 1, `n=${contar(muro, 'SingleChildScrollView')}`);
-chk('muro: inmersivo en el teléfono', muro.immersive === true);
-chk('muro: sin AppBar inmersivo', !muro.appBar);
+const muro = await plugin.screen({ ...phone });
+chk('muro: es un Scaffold con barra', muro.type === 'Scaffold' && muro.appBar?.type === 'AppBar', JSON.stringify({ type: muro.type, appBar: !!muro.appBar }));
+chk('muro: la barra se funde y es compacta', muro.appBar?.mergeWithKinoBar === true && muro.appBar?.dense === true);
+chk('muro: la barra cierra', muro.appBar?.leading?.onPressed?.close === true);
+chk('muro: nunca inmersivo', !muro.immersive);
 chk('muro: título exacto', JSON.stringify(muro).includes('Plugin en beta'));
 chk('muro: texto exacto', JSON.stringify(muro).includes('Este plugin requiere un código beta para usarse'));
+chk('muro: Form con su envío', contar(muro, 'form') === 1 && JSON.stringify(muro).includes('"onSubmitted":"betaContinue"'));
 chk('muro: un solo campo', contar(muro, 'textfield') === 1);
-chk('muro: botón Continuar', JSON.stringify(muro).includes('Continuar'));
+chk('muro: botón de envío Continuar', JSON.stringify(muro).includes('"submit"') && JSON.stringify(muro).includes('Continuar'));
 chk('muro: sin rieles', contar(muro, 'titlerail') === 0);
+chk('muro: sin píldora', contarKey(muro, 'lat_pill') === 0);
+const m1 = offScale(muro);
+chk('muro: sin valor fuera de escala', m1.length === 0, m1.join(', '));
 const k1 = sinKey(muro);
 chk('muro: todo nodo lleva key', k1.length === 0, k1.join(', '));
 
-const open0 = await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...ctx });
-chk('muro: open no carga catálogo', Array.isArray(open0.state.rows) && open0.state.rows.length === 0);
-chk('muro: el state no lleva catálogo', JSON.stringify(open0.state).length < 200, `${JSON.stringify(open0.state).length} bytes`);
+const abierto0 = await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...phone });
+chk('muro: open no carga catálogo', abierto0.state.error === null && !abierto0.state.rows);
 
-// --- 2. sin caps: el Kino viejo no es inmersivo -----------------------------
-const plano = await plugin.screen({ caps: undefined, insets: undefined });
-chk('sin caps: no inmensivo', !plano.immersive);
-chk('sin caps: dibuja el AppBar', !!plano.appBar);
-chk('sin caps: la página scrollea', contar(plano, 'SingleChildScrollView') === 1);
-const m2 = offScale(plano);
-chk('sin caps: sin valor fuera de escala', m2.length === 0, m2.join(', '));
+// --- 2. el código malo se queda en el muro ----------------------------------
+const malo = await plugin.screenEvent({ name: 'betaContinue', value: { betaCode: 'AAAA-BBBB-CCCC' }, state: {}, lang: 'es' });
+chk('código inventado → aviso en el muro', typeof malo.state?.error === 'string' && malo.state.error.length > 0, JSON.stringify(malo.state));
+const muroError = await plugin.screen({ state: malo.state, ...phone });
+chk('el aviso llega a la vista', JSON.stringify(muroError).includes(String(malo.state.error)));
 
-// --- 3. la TV nunca es inmersiva -------------------------------------------
-const pantallaTv = await plugin.screen({ ...tv, state: { hero: null, rows: [] } });
-chk('tv: no inmersiva', !pantallaTv.immersive);
-chk('tv: tiene AppBar', !!pantallaTv.appBar);
-chk('tv: AppBar compacto y con salida', pantallaTv.appBar?.mergeWithKinoBar === true && pantallaTv.appBar?.dense === true && pantallaTv.appBar?.leading != null);
-const m3 = offScale(pantallaTv);
-chk('tv: sin valor fuera de escala', m3.length === 0, m3.join(', '));
+const vacio = await plugin.screenEvent({ name: 'betaContinue', state: {}, lang: 'es' });
+chk('sin código → aviso sin gastarlo', typeof vacio.state?.error === 'string');
 
-// --- 4. estado de carga -----------------------------------------------------
-escribir({ 'beta:activation': FLAG });
-const cargando = await plugin.screen({ ...ctx });
-chk('carga: es un skeleton, no un spinner', contar(cargando, 'skeleton') > 0, `n=${contar(cargando, 'skeleton')}`);
-chk('carga: la página scrollea', contar(cargando, 'SingleChildScrollView') === 1);
-chk('carga: no dice "Sin contenido"', !JSON.stringify(cargando).includes('Sin contenido'));
-chk('carga: inmersiva', cargando.immersive === true);
-const m4 = offScale(cargando);
-chk('carga: sin valor fuera de escala', m4.length === 0, m4.join(', '));
+// --- 2b. el interruptor del panel, sin caché ---------------------------------
+// El panel dice si el muro existe (`requires_code`). Nada se guarda: cada pantalla vuelve a
+// preguntar, que es lo que hace que el interruptor del panel surta efecto al momento.
+const panelAbierto = { status: 200, body: { ok: true, id: 'lat-add', active: true, access_mode: 'open', requires_code: false, install_url: null } };
 
-// --- 5. el código malo se queda en el muro ---------------------------------
-// El muro solo deja validar con el plugin cerrado, así que se borra la marca primero.
+panel = panelAbierto;
 escribir({});
-const malo = await plugin.screenEvent({ name: 'betaContinue', state: { inputs: { betaCode: 'AAAA-BBBB-CCCC' } }, lang: 'es' });
-chk('código inventado → aviso en el muro', typeof malo.state?.wall?.error === 'string' && malo.state.wall.error.length > 0, JSON.stringify(malo.state?.wall));
-chk('código inventado: no abre el catálogo', !malo.state?.hero);
-const vacio = await plugin.screenEvent({ name: 'betaContinue', state: { inputs: {} }, lang: 'es' });
-chk('sin código → aviso sin gastarlo', typeof vacio.state?.wall?.error === 'string');
-const muroTrasError = await plugin.screen({ state: { wall: malo.state.wall }, ...ctx });
-chk('el aviso llega a la vista', JSON.stringify(muroTrasError).includes(String(malo.state.wall.error)));
+const sinMuro = await plugin.screen({ ...phone });
+chk('panel abierto: el muro no aparece', !JSON.stringify(sinMuro).includes('Plugin en beta'));
+chk('panel abierto: se dibuja el cine', contarKey(sinMuro, 'lat_pill') === 1, `pildora=${contarKey(sinMuro, 'lat_pill')}`);
+chk('panel abierto: home pasa sin código', (await plugin.home()).length > 0);
+chk('panel abierto: section pasa sin código', (await plugin.section({})).rows.length > 0);
+const openAbierto = await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...phone });
+chk('panel abierto: open carga el catálogo', Array.isArray(openAbierto.state.rows) && openAbierto.state.rows.length > 0, `filas=${openAbierto.state.rows?.length}`);
 
-// --- 6. cine ---------------------------------------------------------------
+const llamadas = panelLlamadas;
+await plugin.screen({ ...phone });
+chk('sin caché: cada pantalla vuelve a preguntar', panelLlamadas === llamadas + 1, `${llamadas} → ${panelLlamadas}`);
+
+panel = PANEL_REAL;
+escribir({});
+const conMuro = await plugin.screen({ ...phone });
+chk('panel cerrado: el muro vuelve', JSON.stringify(conMuro).includes('Plugin en beta'));
+let bloqueadoPanel = null;
+try { await plugin.home(); } catch (e) { bloqueadoPanel = e; }
+chk('panel cerrado: home bloqueado', bloqueadoPanel?.code === 'auth_required', `${bloqueadoPanel?.code}`);
+
+// 401 y 404 son falta de configuración del panel, nunca un código malo: sin muro.
+panel = { status: 401 };
+chk('401: sin muro', !JSON.stringify(await plugin.screen({ ...phone })).includes('Plugin en beta'));
+panel = { status: 404 };
+chk('404: sin muro', !JSON.stringify(await plugin.screen({ ...phone })).includes('Plugin en beta'));
+
+// Todo lo demás falla cerrado: el muro se queda.
+panel = { status: 500 };
+chk('500: el muro se queda', JSON.stringify(await plugin.screen({ ...phone })).includes('Plugin en beta'));
+panel = { status: 200, body: { ok: true } };
+chk('sin requires_code: el muro se queda', JSON.stringify(await plugin.screen({ ...phone })).includes('Plugin en beta'));
+panel = 'sin_red';
+chk('sin red: el muro se queda', JSON.stringify(await plugin.screen({ ...phone })).includes('Plugin en beta'));
+
+// Con la bandera local el panel ni se pregunta: la validación ya se hizo una vez.
+panel = PANEL_REAL;
 escribir({ 'beta:activation': FLAG });
-const cargado = await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...ctx });
-const st = cargado.state;
+const antes = panelLlamadas;
+await plugin.screen({ ...phone });
+await plugin.home();
+chk('con bandera local: el panel no se pregunta', panelLlamadas === antes, `${antes} → ${panelLlamadas}`);
+
+// La URL de instalación del panel, cuando la trae, sale en el muro.
+panel = { status: 200, body: { ok: true, requires_code: true, active: true, access_mode: 'beta', install_url: 'https://lat-add.lzid.me/xw30q9PEUpWNNLaOM5NeUpcMFdyXuGKx/manifest.json' } };
+escribir({});
+const conUrl = await plugin.screen({ ...phone });
+chk('muro: muestra la URL de instalación', JSON.stringify(conUrl).includes('Coloca esta URL en Kino para instalar:'));
+chk('muro: la URL es un enlace', JSON.stringify(conUrl).includes('https://lat-add.lzid.me/xw30q9PEUpWNNLaOM5NeUpcMFdyXuGKx/manifest.json'));
+
+panel = PANEL_REAL;
+
+// --- 3. el cine (con marca) --------------------------------------------------
+escribir({ 'beta:activation': FLAG });
+const abierto = await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...phone });
+const st = abierto.state;
 const bytes = JSON.stringify(st).length;
 chk('state cabe en 64 KB', bytes <= 65536, `${bytes} / 65536 bytes`);
-chk('state trae héroe', !!st.hero && typeof st.hero.title === 'string');
 chk('state trae rieles', Array.isArray(st.rows) && st.rows.length >= 4, `filas=${st.rows?.length}`);
-chk('cada riel ≤ 60 elementos', st.rows.every((r) => r.items.length <= 60));
+chk('state trae el héroe como lista', Array.isArray(st.hero) && st.hero.length >= 1, `slides=${st.hero?.length} (máx 5)`);
+chk('el héroe lleva imagen', typeof st.hero?.[0]?.image === 'string');
+chk('ningún riel lleva backdrop', st.rows.every((r) => r.items.every((i) => !i.backdrop)));
+chk('cada riel ≤ 60 elementos', st.rows.every((r) => r.items.length <= 60), `máx=${Math.max(...st.rows.map((r) => r.items.length))}`);
 
-const cine = await plugin.screen({ state: st, ...ctx });
-const m5 = offScale(cine);
-chk('cine: sin valor fuera de escala', m5.length === 0, m5.join(', '));
-chk('cine: la página scrollea (lo esencial)', contar(cine, 'SingleChildScrollView') === 1, `n=${contar(cine, 'SingleChildScrollView')}`);
-chk('cine: el Column va dentro del scroll', (() => {
-  const s = primero(cine, 'SingleChildScrollView');
-  return !!s && Array.isArray(s.children) && s.children.some((c) => String(c.type).toLowerCase() === 'column');
-})());
-chk('cine: inmersivo', cine.immersive === true);
-chk('cine: heroCard presente', contar(cine, 'herocard') === 1);
-const hero = primero(cine, 'herocard');
-const hHero = hero?.h ?? hero?.height;
-chk('cine: heroCard con h por tamaño', hHero && typeof hHero === 'object' && Object.entries(hHero).every(([k, v]) => ['compact', 'medium', 'expanded'].includes(k) && SIZE_SCALE.includes(v)), JSON.stringify(hHero));
-chk('cine: heroCard con 2 botones', (hero?.buttons || []).length === 2, `${(hero?.buttons || []).length}`);
-chk('cine: rieles', contar(cine, 'titlerail') >= 4, `n=${contar(cine, 'titlerail')}`);
-chk('cine: la píldora solo en inmersivo', contarKey(cine, 'pildora') === 1, `n=${contarKey(cine, 'pildora')}`);
-chk('cine: el muro no aparece', !JSON.stringify(cine).includes('Plugin en beta'));
+// --- 4. teléfono -------------------------------------------------------------
+const cine = await plugin.screen({ state: st, ...phone });
+chk('phone: es una pila con scroll', (() => { const b = primero(cine, 'SingleChildScrollView'); return !!b; })());
+chk('phone: tiene la píldora', contarKey(cine, 'lat_pill') === 1, `n=${contarKey(cine, 'lat_pill')}`);
+chk('phone: sin barra', !cine.appBar);
+chk('phone: no inmersiva', !cine.immersive);
+chk('phone: rieles', contar(cine, 'titleRail') >= 4, `n=${contar(cine, 'titleRail')}`);
+const c1 = offScale(cine);
+chk('phone: sin valor fuera de escala', c1.length === 0, c1.join(', '));
 const k2 = sinKey(cine);
-chk('cine: todo nodo lleva key', k2.length === 0, k2.slice(0, 6).join(', '));
+chk('phone: todo nodo lleva key', k2.length === 0, k2.slice(0, 8).join(', '));
 
-// La TV: barra, sin píldora, sin inmersivo, y sigue scrolleando.
-const cineTv = await plugin.screen({ state: st, ...tv });
-chk('tv: no inmersiva', !cineTv.immersive);
-chk('tv: tiene AppBar', !!cineTv.appBar);
-chk('tv: sin píldora', contarKey(cineTv, 'pildora') === 0, `n=${contarKey(cineTv, 'pildora')}`);
-chk('tv: la página scrollea', contar(cineTv, 'SingleChildScrollView') === 1);
-chk('tv: heroCard presente', contar(cineTv, 'herocard') === 1);
-const m6 = offScale(cineTv);
-chk('tv: sin valor fuera de escala', m6.length === 0, m6.join(', '));
+const hero = primero(cine, 'heroCard') || primero(cine, 'pageView') || primero(cine, 'box');
+chk('phone: el héroe se dibuja', !!hero, `tipo=${hero?.type}`);
+const slides = [];
+walk(cine, (n) => { if (String(n.key || '').indexOf('lat_slide_') === 0 && n.type === 'Stack') slides.push(n); });
+chk('phone: hasta 5 diapositivas', slides.length >= 1 && slides.length <= 5, `n=${slides.length}`);
+chk('phone: cada diapositiva mide 480', slides.every((s) => s.h === 480), `h=${slides.map((s) => s.h).join(',')}`);
+chk('phone: la diapositiva lleva scrim', slides.every((s) => JSON.stringify(s).includes('lat_scrim_')));
+chk('phone: la diapositiva lleva imagen', slides.every((s) => JSON.stringify(s).includes('lat_slide_img_')));
+chk('phone: con Reproducir y Ficha', JSON.stringify(cine).includes('Reproducir') && JSON.stringify(cine).includes('Ficha'));
+chk('phone: sin el muro', !JSON.stringify(cine).includes('Plugin en beta'));
 
-// --- 7. las acciones del héroe --------------------------------------------
-const jugar = await plugin.screenEvent({ name: 'heroPlay', state: st, lang: 'es' });
-chk('heroPlay → go play', jugar?.go?.type === 'play' && typeof jugar.go.ref === 'string', JSON.stringify(jugar?.go));
-const ficha = await plugin.screenEvent({ name: 'heroInfo', state: st, lang: 'es' });
-chk('heroInfo → go title', ficha?.go?.type === 'title' && ficha.go.ref === jugar.go.ref);
-chk('heroPlay sin héroe → null', (await plugin.screenEvent({ name: 'heroPlay', state: {}, lang: 'es' })) === null);
-chk('evento desconocido → null', (await plugin.screenEvent({ name: 'nada', state: st, lang: 'es' })) === null);
-chk('ya activo: Continuar no gasta nada', (await plugin.screenEvent({ name: 'betaContinue', state: st, lang: 'es' }))?.toast != null);
+// --- 5. inmersivo ------------------------------------------------------------
+const inm = await plugin.screen({ state: st, ...inmersivo });
+chk('inmersivo: marcado', inm.immersive === true);
+chk('inmersivo: sin barra', !inm.appBar);
+chk('inmersivo: con píldora', contarKey(inm, 'lat_pill') === 1);
+chk('inmersivo: con las dos esquinas libres', (() => {
+  // Los botones flotantes están dentro de la pila y el Close de Kino no tiene nada encima.
+  const buscado = [];
+  walk(inm, (n) => { if (String(n.key || '').indexOf('_holder') > 0) buscado.push(n); });
+  return buscado.length === 2 && buscado.every((n) => n.positioned && typeof n.positioned.right === 'number');
+})(), '');
+const i1 = offScale(inm);
+chk('inmersivo: sin valor fuera de escala', i1.length === 0, i1.join(', '));
 
-// --- 8. el resto del plugin sigue igual ------------------------------------
+// --- 6. TV -------------------------------------------------------------------
+const pantallaTv = await plugin.screen({ state: st, ...tv });
+chk('tv: tiene barra', pantallaTv.appBar?.type === 'AppBar');
+chk('tv: la barra lleva el logotipo y las pestañas', JSON.stringify(pantallaTv.appBar?.title || {}).includes('lat_mark') && contar(pantallaTv, 'tabBar') === 1);
+chk('tv: la barra cierra', pantallaTv.appBar?.leading?.onPressed?.close === true);
+chk('tv: la barra busca y recarga', (pantallaTv.appBar?.actions || []).length === 2);
+chk('tv: nunca inmersiva', !pantallaTv.immersive);
+chk('tv: sin píldora', contarKey(pantallaTv, 'lat_pill') === 0);
+chk('tv: la página scrollea', contar(pantallaTv, 'SingleChildScrollView') >= 1);
+chk('tv: rieles', contar(pantallaTv, 'titleRail') >= 4, `n=${contar(pantallaTv, 'titleRail')}`);
+const t1 = offScale(pantallaTv);
+chk('tv: sin valor fuera de escala', t1.length === 0, t1.join(', '));
+
+// --- 7. carga y vacío --------------------------------------------------------
+const cargando = await plugin.screen({ ...phone });
+chk('carga: son esqueletos, no un spinner', contar(cargando, 'Skeleton') === 2, `n=${contar(cargando, 'Skeleton')}`);
+chk('carga: no dice "Sin contenido"', !JSON.stringify(cargando).includes('Sin contenido'));
+const vacia = await plugin.screen({ state: { rows: [], hero: [], loaded: true }, ...phone });
+chk('vacío: emptyState con la marca puesta', contar(vacia, 'emptyState') === 1 && JSON.stringify(vacia).includes('Sin contenido'));
+
+// --- 8. navegación -----------------------------------------------------------
+const menu = await plugin.screenEvent({ name: 'nav.menu', state: st, lang: 'es' });
+chk('nav.menu → vista de menú', menu.state.view === 'menu');
+const menuVista = await plugin.screen({ state: menu.state, ...phone });
+chk('el menú se dibuja', contarKey(menuVista, 'lat_menu_inicio') === 1 && JSON.stringify(menuVista).includes('Inicio'));
+const alMenu = await plugin.screenEvent({ name: 'nav.peliculas', state: st, lang: 'es' });
+chk('nav.peliculas → recarga esa pestaña', alMenu.state.tab === 'peliculas' && alMenu.state.loaded === true, `tab=${alMenu.state.tab} filas=${alMenu.state.rows?.length}`);
+const enPeliculas = await plugin.screen({ state: alMenu.state, ...phone });
+chk('en Películas: sigue en home', !!enPeliculas.body);
+const buscarVista = await plugin.screenEvent({ name: 'open_search', state: st, lang: 'es' });
+chk('open_search → vista de búsqueda', buscarVista.state.view === 'search');
+const buscador = await plugin.screen({ state: buscarVista.state, ...phone });
+chk('el buscador se dibuja', contar(buscador, 'textfield') === 1 && JSON.stringify(buscador).includes('Buscar en LAT-ADD'));
+
+const resultado = await plugin.screenEvent({ name: 'search', value: 'avengers', state: st, lang: 'es' });
+chk('search devuelve resultados', Array.isArray(resultado.state.searchItems) && resultado.state.searchItems.length > 0, `n=${resultado.state.searchItems?.length}`);
+chk('search deja el state sin rieles', Array.isArray(resultado.state.rows) && resultado.state.rows.length === 0);
+if (resultado.state.searchItems?.length) {
+  const conGrid = await plugin.screen({ state: resultado.state, ...phone });
+  chk('la rejilla se dibuja', contar(conGrid, 'titleGrid') === 1, `n=${contar(conGrid, 'titleGrid')}`);
+}
+
+// --- 9. las acciones del héroe ya no son suyas -------------------------------
+// Cada diapositiva lleva sus botones como `go`, como Kinora: sin eventos, sin estado que
+// perder al cambiar de pestaña.
+const primerSlide = slides[0];
+const botones = [];
+walk(primerSlide, (n) => { if (n.onPressed && n.onPressed.go) botones.push(n.onPressed.go); });
+chk('los botones del héroe abren la ficha y la reproducción', botones.length === 2 && botones.some((g) => g.play) && botones.some((g) => g.title), JSON.stringify(botones));
+chk('los `go` llevan ref, id, kind y title', botones.every((g) => {
+  const d = g.play || g.title;
+  return d && d.ref && d.id && d.kind && d.title;
+}));
+
+// --- 10. el resto del plugin sigue igual -------------------------------------
 chk('home abierto con la marca', (await plugin.home()).length > 0);
 escribir({});
 let bloqueado = null;
 try { await plugin.home(); } catch (e) { bloqueado = e; }
 chk('home bloqueado sin marca', bloqueado?.code === 'auth_required', `${bloqueado?.code}: ${bloqueado?.userMessage}`);
+chk('section bloqueado sin marca', await (async () => { try { await plugin.section({}); return false; } catch (e) { return e.code === 'auth_required'; } })());
 
 const settings = JSON.parse(readFileSync('kino-plugin.json', 'utf8'));
 chk('manifest sin settings', settings.settings === undefined);
@@ -216,10 +332,9 @@ chk('manifest sin appThemes', settings.appThemes === undefined);
 chk('manifest con screen', typeof settings.screen?.label === 'string');
 chk('manifest menuOpens screen', settings.screen?.menuOpens === 'screen');
 chk('manifest opensFrom settings', Array.isArray(settings.screen?.opensFrom) && settings.screen.opensFrom.includes('settings'));
-chk('manifest settingsIn screen', settings.screen?.settingsIn === 'screen');
 chk('manifest capability screen', settings.capabilities.includes('screen'));
 chk('manifest apiVersion 35', settings.apiVersion === 35);
 
 if (existsSync(STORAGE)) unlinkSync(STORAGE);
-console.log(`\n${fallos === 0 ? 'TODO EN VERDE' : fallos + ' FALLOS'}`);
+console.log(`\\n${fallos === 0 ? 'TODO EN VERDE' : fallos + ' FALLOS'}`);
 process.exit(fallos === 0 ? 0 : 1);

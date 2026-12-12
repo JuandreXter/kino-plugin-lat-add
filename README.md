@@ -51,10 +51,10 @@ Debe terminar en `✓ Kino would accept this plugin`. Para ver cada parte sin in
 
 ```powershell
 node sdk/run.mjs . theme                     # colores y contraste del tema
-node sdk/run.mjs . section                   # la sección Kinora: pestañas, héroe, filas
+node sdk/run.mjs . section                   # la sección: pestañas, héroe y filas
 node sdk/run.mjs . screen                    # la pantalla: el muro si no hay marca
 node sdk/run.mjs . home                      # debe responder "Beta bloqueada"
 node sdk/run.mjs . resolve tt0903624
 node palette.mjs                             # las reglas de contraste del tema
-node _test-screen.mjs                        # la pantalla completa, 65 comprobaciones
+node _test-screen.mjs                        # la pantalla completa, 91 comprobaciones
 ```

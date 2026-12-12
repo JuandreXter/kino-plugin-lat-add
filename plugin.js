@@ -13,7 +13,7 @@
 const ROW_SIZE = 30;
 // The screen keeps its rows inside `state`, and Kino refuses a state patch over 64 KB, so the
 // screen's rows are shorter than Home's and carry only what a rail draws.
-const SCREEN_ROW = 20;
+const SCREEN_ROW = 24;
 const PAGE_SIZE = 100; // Kino's "Ver más" cap, and the addon's own page size
 const MAX_SKIP = 20000;
 const DEFAULT_EXPIRY_S = 3600;
@@ -47,6 +47,10 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 //
 // Fail-closed: no answer, a 5xx, a wrong plugin_id -- all blocked. The one thing that is never
 // assumed is activation.
+//
+// The panel also holds the switch: `GET /api/plugin/<id>` says whether a code is asked for at
+// all, so the wall can be taken down without a new release. That answer is never stored either
+// -- it is asked for each time it is needed, which is what makes the switch immediate.
 
 const PLUGIN_ID = "lat-add";
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
@@ -77,9 +81,65 @@ function estaActivado() {
   return readActivation() !== null;
 }
 
+// The panel's own switch. `GET /api/plugin/<id>` answers whether a code is asked for at all, so
+// the wall can be taken down remotely without shipping a new version of the plugin. Nothing is
+// kept: the question is asked again every time the answer is needed, which is exactly what makes
+// the switch in the panel take effect on the next render. `requires_code` is the panel's own
+// field; the pair it is built from is the fallback for an answer that does not carry it.
+//
+// Fail-closed: no answer, a 5xx, a body that is not JSON -- the wall stays up. 401 (our key) and
+// 404 (the panel does not know this plugin) are faults on our side of the setup and are read as
+// "no code needed", never as a bad code.
+async function estadoRemoto() {
+  let res;
+  try {
+    res = await kino.fetch(`${BETA_HOST}/api/plugin/${PLUGIN_ID}`, {
+      headers: { "X-API-Key": betaApiKey(), Accept: "application/json" },
+      timeoutMs: 6000,
+    });
+  } catch (e) {
+    kino.log("LAT-ADD plugin status unreachable", (e && e.message) || e);
+    return { requires: true, url: null };
+  }
+  if (res.status === 401 || res.status === 404) {
+    kino.log("LAT-ADD plugin status", res.status);
+    return { requires: false, url: null };
+  }
+  if (res.status < 200 || res.status >= 300) return { requires: true, url: null };
+
+  let data;
+  try {
+    data = res.json();
+  } catch {
+    return { requires: true, url: null };
+  }
+  if (!data || typeof data !== "object") return { requires: true, url: null };
+
+  // `requires_code` is the panel's own answer. An answer without it is an answer we did not
+  // expect, so it fails closed: the pair it is built from is only a fallback for a panel that
+  // states its mode but not the field.
+  let requires;
+  if (typeof data.requires_code === "boolean") requires = data.requires_code;
+  else if (data.access_mode === "open") requires = false;
+  else if (data.access_mode === "beta") requires = data.active !== false;
+  else requires = true;
+  const url =
+    typeof data.install_url === "string" && /^https:\/\//.test(data.install_url)
+      ? data.install_url
+      : null;
+  return { requires, url };
+}
+
+/** Is the wall up for this person right now? Local activation first, the panel's switch second. */
+async function requiereCodigo() {
+  if (estaActivado()) return false;
+  return (await estadoRemoto()).requires;
+}
+
 /** Every capability calls this first. */
-function requireBeta() {
+async function requireBeta() {
   if (estaActivado()) return;
+  if (!(await estadoRemoto()).requires) return; // the panel has the plugin open: no code
   throw kino.error("auth_required", "beta blocked", { userMessage: BLOCKED_MSG });
 }
 
@@ -153,40 +213,42 @@ const MOTIVOS = {
   config: "Error de configuración del plugin. Avisa al autor.",
 };
 
-// --- The screen: the cinema view, and the wall ------------------------------
+// --- The screen: Kinora's architecture -------------------------------------
 //
-// The wall stopped being a settings form: it is now the first thing `screen()` draws while the
-// plugin is still locked, and settings is gone from the manifest. `screen` is a pure view and
-// does no network work, so the catalogue is loaded once by `open` -- the reserved first event --
-// and held in `state`; the code is read from `state.inputs` when Continuar is pressed, and only
-// then is the API called.
+// The screen is the plugin. The wall and the cinema both live here, `settings` is gone from
+// the manifest, and `screen` draws what `state` holds: everything in it is loaded by `open` --
+// the reserved first event. The code is read from the form when Continuar is pressed, and only
+// then is the validation API called. The only other question `screen` asks is the panel's, and
+// only while there is no local activation to answer for the person.
+//
+// The bones are Kinora's: a wall under Kino's own bar, and a home that is one scroll under a
+// floating pill on a phone, or Kino's bar carrying the wordmark and the tabs on a TV. The
+// hero is a stack of fixed-height slides -- picture, scrim, text -- not a banner.
 
 const WALL_TITULO = "Plugin en beta";
 const WALL_TEXTO = "Este plugin requiere un código beta para usarse";
 const WALL_ERROR = "Código inválido.";
 
-// Kino snaps a node's width and height to its own scale and drops anything off it, so a spacer
-// that asks for 56 dp is not a little off -- it is not drawn at all. A per-size value names size
-// classes, not devices, and one invalid class drops the whole node.
-const SIZE_SCALE = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640];
-const HERO_HEIGHT = { compact: 240, expanded: 400 };
-const PILL_H = 48;
+// The hero's legibility scrim and the pill's mark, carried as data URLs: the screen asks the
+// network for nothing but the catalogue. `node img/gen.mjs` rewrites both from img/*.png.
+const SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAEACAYAAACUF9fcAAAB5ElEQVR42sXI54vIARyA8cfee93Ze++97s7ee2/ZZGZmheuQEUJGiBBChFyE6EREREREJCLyN3ir5/vml8hTnzcP/Ldyyb8ZueWvjDzyJyOvJBj5JMHILwlGAUkwCkochSTBKCxxFJE4ikqCUUziKC5xlJA4SkocpYTSEkcZiaOsxFFOKC9xVJA4UoRUiaOixFFJqCxxVBGqShzVhOoSRw2hplBL4qgt1BHqShz1hPpCA4mjodBIaCxxNBGaCs2E5hJHC6Gl0EpoLbQR2koc7YT2Qgeho9BJ6CykSRzpQobQRegqdBO6Cz2EnkIvobfQR+gr9BP6CwOEgcIgYbAwRBgqDBOGCyOEkcIoYbQwRhgrjBPGCxOEicIkYbIwRZgqTBOmCzOEmcIsYbYwR5grzBPmCwuEhcIiYbGwRFgqLBOWCyuElcIqYbWwRlgrrBPWCxuETCFL2ChsEjYLW4StwjZhu7BD2CnsEnYLe4S9wj5hv3BAOCgcEg4LR4SjwjHhuHBCOCmcEk4LZ4SzwjnhvHBBuChcEi4LV4SrQrZwTbgu3BBuCreE28IdIUe4K9wT7gsPhIfCI+Gx8ER4KjwTngsvhJfCK+G18EZ4K7wT3gsfhI/CJ+Gz8EX4KnwTvgs/hJ+/+wXKM2EoD5l8DQAAAABJRU5ErkJggg==";
+const LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAACZ0lEQVR42u2du07DMBSGk0fpm6TPkSUZmLIwMDEgVUJiQ6wdq64wIjbUMjGwsDAwpWJEjLCaRjiSQb2kNPax3c/SL7Ghni85N9s5SbLHqnJVL1VUuUqXGlW5KvXfsarUvzPVv7tOJJb+55PIjd1VjR0Kl4YfYvSVGloDUeVqZrx6aLMaO836NH62fM0GGHYnNfbK+jD+AmPupcU+xp9jwF4058kP6U3QPh+j9a+sa7ZDwLUXmGfbAJBqWk5RtxVZGMm+inUAqHAdVcw8/b69BTTW3Dfw/raUMYp71bgfH9wQhpATub8PNcEBbCN6u72JC/LEBWEMAAAAAQAACAAAQAAAgLheX1R6dgwAMSn1o8cHlZ4cAUAMQKOvT5Xe3sQJIggArT7eVTodA0AMQKu3WqVX5wAQA9Dq+Sn8QB00gFb3d+HGhygAmIEaAEIAQg3U0QFo1RRyIQTqaAGYhZzPgTp6AK18LeQOBkAbqK+nABADYAbq8SUAxACYgfriFABiAHwI1AAQ7rgCYAUIl4UcADYEaheFHAAAgAsCAEGYNJRCjEKMVgTNOADQjmZDBgBsSbIpDwCOpXAwCwAcTeRwLgA4ns4FDa4ocUWJS3pcUwUAAgAAEAAAgAAAAGQBAN8NlVHJl3NlNcIFeeKC+Hq6jArmB8iqZoKGnCbMkPHB/TBFSURD5oj59vQzSc9x7s8sSRENOk3aZpqqNWXME5bTgonacpozUz6kJ39NTCAw7x5ws6SvpbMjUtSOqWanbOefIAoq5vUV7sYiywIIGni6sebM8CtA1EYLY3QA25ul4YqLXy1lVpjrG/2qUsRye4oRAAAAAElFTkSuQmCC";
 
-function escala(n) {
-  for (const v of SIZE_SCALE) if (v >= n) return v;
-  return SIZE_SCALE[SIZE_SCALE.length - 1];
+const TABS = [
+  { value: "inicio", label: "Inicio", labelEn: "Home", rows: ["recent_movies", "movies", "recent_series", "series", "recent_anime", "anime", "anime_movies", "kdrama", "doomsday"] },
+  { value: "peliculas", label: "Películas", labelEn: "Movies", rows: ["recent_movies", "movies", "anime_movies", "doomsday"] },
+  { value: "series", label: "Series", labelEn: "Series", rows: ["recent_series", "series"] },
+  { value: "anime", label: "Anime", labelEn: "Anime", rows: ["recent_anime", "anime", "anime_movies"] },
+  { value: "kdrama", label: "K-Drama", labelEn: "K-Drama", rows: ["kdrama"] },
+];
+
+function tabDef(value) {
+  for (const t of TABS) if (t.value === value) return t;
+  return TABS[0];
 }
 
-// `immersive` is a phone and desktop feature. On a TV it would take away the bar that the remote
-// needs to leave with, so the TV always draws the ordinary bar and never claims the edge.
-function esTv(ctx) {
-  return !!ctx && ctx.device === "tv";
-}
-function esInmersivo(ctx) {
-  return !esTv(ctx) && Array.isArray(ctx && ctx.caps) && ctx.caps.indexOf("immersive") >= 0;
-}
-function insetsDe(ctx, inmersivo) {
-  const i = inmersivo && ctx && ctx.insets ? ctx.insets : {};
+function insetsOf(ctx) {
+  const i = (ctx && ctx.insets) || {};
   return {
     top: Number(i.top) || 0,
     bottom: Number(i.bottom) || 0,
@@ -195,203 +257,506 @@ function insetsDe(ctx, inmersivo) {
   };
 }
 
-// A per-side padding is spelled `start`/`end`, never `left`/`right` -- those exist only inside
-// `positioned`, and a `padding` object with unknown keys is dropped whole, which would leave the
-// rails touching both edges of the screen.
-const LATERAL = { start: 16, end: 16 };
+// Everything the screen draws is held in `state`, and Kino caps that at 64 KB, so a rail keeps
+// only what a rail draws -- never the backdrop, which is what costs the most and what a poster
+// already stands in for. The hero is a separate list of at most five slides, each carrying its
+// own picture, because only those five are ever drawn.
+function screenItem(item) {
+  const out = { id: item.id, ref: item.ref, title: item.title, kind: item.kind };
+  if (item.ids) out.ids = item.ids;
+  if (item.poster) out.poster = item.poster;
+  if (item.year) out.year = item.year;
+  if (typeof item.rating === "number") out.rating = item.rating;
+  return out;
+}
 
-// The canvas does not scroll by itself: a root `Column` taller than the window is cut, so every
-// page wraps its Column in a SingleChildScrollView. That is the whole reason the rails below the
-// fold are reachable at all.
-function pagina(children, padding) {
+function screenRow(row) {
+  return { ...row, items: (row.items || []).slice(0, SCREEN_ROW).map(screenItem) };
+}
+
+function slideItem(item) {
+  const out = screenItem(item);
+  const image = item.backdrop || item.poster;
+  if (image) out.image = image;
+  return out;
+}
+
+// One tab's rows, straight from the addon, plus the hero its first row feeds. A row that fails
+// to load is dropped by rowsFor, so the first row here is the first one that answered.
+async function loadTab(value) {
+  const rows = await rowsFor(tabDef(value).rows);
+  const first = rows.length && Array.isArray(rows[0].items) ? rows[0].items : [];
   return {
-    type: "SingleChildScrollView",
-    key: "scroll",
-    children: [{ type: "Column", key: "contenido", padding, gap: 16, children }],
+    rows: rows.map(screenRow),
+    hero: first.slice(0, 5).map(slideItem),
   };
 }
 
-// Kino draws its own floating Close in the top end corner the moment the bar is gone, so the
-// pill sits at the start edge and that corner stays empty.
-function pildora() {
-  return {
-    type: "Row",
-    key: "pildora",
-    h: PILL_H,
-    radius: "full",
-    background: "surface",
-    padding: { start: 16, end: 24 },
-    gap: 8,
-    crossAxisAlignment: "center",
-    positioned: { top: 16, left: 16 },
-    children: [
-      { type: "Icon", key: "pildora_icon", name: "movie" },
-      { type: "Text", key: "pildora_text", text: "LAT-ADD", style: "body" },
-    ],
-  };
+async function reloadTab(def, s) {
+  let loaded = { rows: (s && s.rows) || [], hero: (s && s.hero) || [] };
+  try {
+    loaded = await loadTab(def.value);
+  } catch (e) {
+    // The person keeps what was on screen rather than an empty page; the reload button is
+    // right there on the bar.
+    kino.log("LAT-ADD tab load failed", def.value, e.message);
+  }
+  return { view: "home", tab: def.value, rows: loaded.rows, hero: loaded.hero, loaded: true };
 }
 
-// The TV has no floating Close and no phone strip, so it gets the compact bar every screen of a
-// plugin uses: merged with Kino's own, dense, and with a leading that really exits.
-function barraTv() {
-  return {
-    type: "AppBar",
-    key: "barra",
-    mergeWithKinoBar: true,
-    dense: true,
-    divider: false,
-    leading: {
-      type: "IconButton",
-      key: "barra_salir",
-      icon: "close",
-      labelText: "Cerrar",
-      labelTextEn: "Close",
-      onPressed: { close: true },
-    },
-    title: "LAT-ADD",
-    titleEn: "LAT-ADD",
-  };
+function goData(item) {
+  return { ref: item.ref, id: item.id, kind: item.kind, title: item.title };
 }
 
-function armazon(key, hijos, padding, ctx) {
-  const inmersivo = esInmersivo(ctx);
-  const scaffold = { type: "Scaffold", key, body: pagina(hijos, padding) };
-  if (inmersivo) scaffold.immersive = true;
-  else scaffold.appBar = barraTv();
-  return scaffold;
-}
+// --- The wall ----------------------------------------------------------------
 
-function wallScreen(ctx, aviso) {
-  const inmersivo = esInmersivo(ctx);
-  const banda = inmersivo ? escala(insetsDe(ctx, inmersivo).top + 56) : 0;
-  const hijos = [
-    ...(banda ? [{ type: "SizedBox", key: "banda", height: banda }] : []),
-    { type: "Text", key: "muro_titulo", text: WALL_TITULO, textEn: "Plugin in beta", style: "h3", color: "primary" },
-    { type: "Text", key: "muro_texto", text: WALL_TEXTO, textEn: "This plugin needs a beta code to be used", style: "body" },
+function wallScreen(s, installUrl) {
+  const error = s && s.error;
+  const children = [
     {
-      type: "TextField",
-      key: "betaCode",
-      labelText: "Código de beta",
-      labelTextEn: "Beta code",
-      obscureText: true,
-      onSubmitted: "betaContinue",
+      type: "Text", key: "lat_act_title", text: WALL_TITULO, textEn: "Plugin in beta",
+      style: "h1", textAlign: "center",
     },
-    ...(aviso ? [{ type: "Text", key: "muro_aviso", text: aviso, style: "body", color: "error" }] : []),
-    { type: "ElevatedButton", key: "muro_seguir", labelText: "Continuar", labelTextEn: "Continue", onPressed: "betaContinue" },
+    {
+      type: "Text", key: "lat_act_lead", text: WALL_TEXTO,
+      textEn: "This plugin needs a beta code to be used",
+      textAlign: "center", color: "secondary",
+    },
+    {
+      type: "Form", key: "lat_beta_form", onSubmitted: "betaContinue",
+      children: [
+        {
+          type: "TextField", key: "betaCode",
+          labelText: "Código de beta", labelTextEn: "Beta code", obscureText: true,
+        },
+        {
+          type: "ElevatedButton", key: "lat_beta_send",
+          labelText: "Continuar", labelTextEn: "Continue", submit: true,
+        },
+      ],
+    },
   ];
-  return armazon("muro", hijos, 24, ctx);
+  if (error) {
+    children.push({ type: "Text", key: "lat_act_error", text: String(error), color: "error", textAlign: "center" });
+  }
+  // The panel's install URL, when it has one: the same line the bot's DM sends, kept as a link.
+  const url = installUrl || (s && s.install) || null;
+  if (url) {
+    children.push({
+      type: "Text", key: "lat_act_install_line",
+      text: "Coloca esta URL en Kino para instalar: " + url,
+      textEn: "Put this URL in Kino to install: " + url,
+      style: "caption", color: "muted", textAlign: "center",
+    });
+    children.push({
+      type: "Button", key: "lat_act_install", variant: "secondary",
+      labelText: "Abrir URL de instalación", labelTextEn: "Open install URL",
+      onPressed: { go: { url: { href: url } } },
+    });
+  }
+  return {
+    type: "Scaffold", key: "lat_activation",
+    appBar: {
+      type: "AppBar", key: "lat_act_appbar", mergeWithKinoBar: true, dense: true,
+      leading: {
+        type: "IconButton", key: "lat_act_close", icon: "close",
+        labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true },
+      },
+    },
+    body: {
+      type: "Column", key: "lat_act_body", padding: { compact: 24, expanded: 48 },
+      gap: 16, crossAxisAlignment: "center", children,
+    },
+  };
 }
 
-// What the screen shows while `open` has not answered: a skeleton, not a spinner, and never an
-// "empty catalogue" for a catalogue that has simply not arrived yet.
-function loadingScreen(ctx) {
-  const hijos = [
-    { type: "Skeleton", key: "carga_hero", shape: "card" },
-    { type: "Skeleton", key: "carga_1", shape: "line" },
-    { type: "Skeleton", key: "carga_2", shape: "line" },
-    { type: "Skeleton", key: "carga_3", shape: "block" },
-  ];
-  return armazon("carga", hijos, LATERAL, ctx);
+// --- The mark, the buttons and the bar --------------------------------------
+
+function logoNode() {
+  return {
+    type: "Image", key: "lat_logo", url: LOGO, aspect: "1:1", fit: "contain", w: 24, h: 24,
+    alt: "LAT-ADD", altEn: "LAT-ADD", fallback: { type: "Text", text: "L", style: "h5" },
+  };
 }
 
-function cinemaScreen(ctx, hero, rows) {
-  const inmersivo = esInmersivo(ctx);
-  const hijos = [];
-  if (inmersivo) hijos.push({ type: "SizedBox", key: "banda", height: escala(insetsDe(ctx, true).top + 56) });
+function wordmark() {
+  return {
+    type: "Row", key: "lat_mark", gap: 8, crossAxisAlignment: "center",
+    children: [logoNode(), { type: "Text", key: "lat_mark_text", text: "LAT-ADD", style: "h5", bold: true }],
+  };
+}
 
-  if (hero) {
-    const card = {
-      type: "heroCard",
-      key: "hero",
-      h: HERO_HEIGHT,
-      title: hero.title,
-      text: hero.text,
-      ...(hero.image ? { image: hero.image } : {}),
-    };
-    if (hero.ref) {
-      card.buttons = [
-        { type: "ElevatedButton", key: "hero_jugar", labelText: "Reproducir", labelTextEn: "Play", onPressed: "heroPlay" },
-        { type: "OutlinedButton", key: "hero_ficha", labelText: "Ficha", labelTextEn: "Details", onPressed: "heroInfo" },
-      ];
+function pill() {
+  return {
+    type: "Row", key: "lat_pill", gap: 4, crossAxisAlignment: "center",
+    padding: { top: 0, bottom: 0, start: 12, end: 8 }, h: 48, radius: "full",
+    background: "surface", onTap: "nav.menu", tooltip: "Menú", tooltipEn: "Menu",
+    children: [wordmark(), { type: "Icon", key: "lat_pill_chevron", name: "expand_more" }],
+  };
+}
+
+function roundButton(id, icon, label, labelEn, event) {
+  return {
+    type: "Stack", key: id + "_holder", w: 48, h: 48, radius: "full", background: "surface",
+    children: [{
+      type: "IconButton", key: id, icon, labelText: label, labelTextEn: labelEn, onPressed: event,
+    }],
+  };
+}
+
+function tabBar(active) {
+  return {
+    type: "TabBar", key: "lat_tabs",
+    tabs: TABS.map((t) => ({ value: t.value, label: t.label, labelEn: t.labelEn })),
+    value: active, onChanged: "tab",
+  };
+}
+
+function subScreen(key, title, titleEn, nodes) {
+  return {
+    type: "Scaffold", key,
+    appBar: {
+      type: "AppBar", key: key + "_appbar", mergeWithKinoBar: true, dense: true, divider: false,
+      leading: {
+        type: "IconButton", key: key + "_back", icon: "arrow_back",
+        labelText: "Atrás", labelTextEn: "Back", onPressed: "nav.home",
+      },
+      title, titleEn,
+    },
+    body: {
+      type: "SingleChildScrollView", key: key + "_scroll",
+      children: [{
+        type: "Column", key: key + "_content", padding: { compact: 16, expanded: 32 },
+        gap: 16, children: nodes,
+      }],
+    },
+  };
+}
+
+// The phone's navigation: the pill opens this, one row per tab, the current one in primary.
+function menuView(active) {
+  const items = [];
+  for (const t of TABS) {
+    const sel = t.value === active;
+    const icon = t.value === "inicio" ? "home"
+      : t.value === "peliculas" ? "movie"
+      : t.value === "series" ? "tv"
+      : t.value === "anime" ? "star"
+      : "play";
+    items.push({
+      type: "Row", key: "lat_menu_" + t.value, gap: 12, crossAxisAlignment: "center",
+      padding: { top: 12, bottom: 12, start: 16, end: 16 }, radius: "medium",
+      background: sel ? "primary" : "surface",
+      onTap: "nav." + t.value,
+      children: [
+        { type: "Icon", key: "lat_menu_icon_" + t.value, name: icon },
+        { type: "Text", key: "lat_menu_label_" + t.value, text: t.label, textEn: t.labelEn, style: "body" },
+      ],
+    });
+  }
+  return {
+    type: "Scaffold", key: "lat_menu",
+    appBar: {
+      type: "AppBar", key: "lat_menu_appbar", mergeWithKinoBar: true, dense: true, divider: false,
+      leading: {
+        type: "IconButton", key: "lat_menu_back", icon: "arrow_back",
+        labelText: "Atrás", labelTextEn: "Back", onPressed: "nav.home",
+      },
+      title: { type: "Text", key: "lat_menu_title", text: "Menú", textEn: "Menu", style: "h5" },
+    },
+    body: {
+      type: "Column", key: "lat_menu_body", children: [{
+        type: "SingleChildScrollView", key: "lat_menu_scroll", flex: 1,
+        children: [{
+          type: "Column", key: "lat_menu_list", padding: { compact: 12, expanded: 24 },
+          gap: 8, children: items,
+        }],
+      }],
+    },
+  };
+}
+
+// --- The hero ----------------------------------------------------------------
+
+// A slide is a fixed-height box: the picture fills it, the scrim sits at its foot so the text
+// reads over any backdrop, and the text column rides on top of both.
+function slide(item, index, insets) {
+  const meta = [item.kind === "series" ? "Serie" : "Película"];
+  const metaEn = [item.kind === "series" ? "Series" : "Movie"];
+  if (item.year) meta.push(String(item.year)), metaEn.push(String(item.year));
+  if (typeof item.rating === "number") {
+    const star = "★ " + Number(item.rating).toFixed(1);
+    meta.push(star);
+    metaEn.push(star);
+  }
+  const image = item.image || item.backdrop || item.poster;
+  const children = [];
+  if (image) {
+    children.push({
+      type: "Image", key: "lat_slide_img_" + index, url: image, fit: "cover", h: 480,
+      alt: item.title, positioned: { top: 0, left: 0, right: 0, bottom: 0 },
+    });
+  }
+  children.push({
+    type: "Image", key: "lat_scrim_" + index, url: SCRIM, fit: "cover", h: 320, alt: "",
+    positioned: { left: 0, right: 0, bottom: 0, height: 320 },
+  });
+  children.push({
+    type: "Column", key: "lat_slide_text_" + index, gap: 12,
+    positioned: { left: 16 + insets.left, right: 16 + insets.right, bottom: 8 },
+    children: [
+      {
+        type: "Row", key: "lat_slide_tag_" + index, alignSelf: "start",
+        padding: { x: 8, y: 4 }, radius: "small", background: "primary",
+        children: [{
+          type: "Text", key: "lat_slide_tag_text_" + index,
+          text: meta[0], textEn: metaEn[0], style: "caption", bold: true,
+        }],
+      },
+      { type: "Text", key: "lat_slide_title_" + index, text: item.title, style: "h3", maxLines: 2 },
+      ...(meta.length > 1
+        ? [{
+            type: "Text", key: "lat_slide_meta_" + index, text: meta.slice(1).join(" · "),
+            textEn: metaEn.slice(1).join(" · "), style: "caption", color: "secondary", maxLines: 1,
+          }]
+        : []),
+      {
+        type: "Row", key: "lat_slide_btns_" + index, gap: 12, children: [
+          {
+            type: "ElevatedButton", key: "lat_slide_play_" + index,
+            labelText: "Reproducir", labelTextEn: "Play",
+            onPressed: { go: { play: goData(item) } },
+          },
+          {
+            type: "OutlinedButton", key: "lat_slide_info_" + index,
+            labelText: "Ficha", labelTextEn: "Details",
+            onPressed: { go: { title: goData(item) } },
+          },
+        ],
+      },
+    ],
+  });
+  return { type: "Stack", key: "lat_slide_" + index, h: 480, children };
+}
+
+function heroView(items, insets) {
+  const slides = [];
+  for (let i = 0; i < items.length && slides.length < 5; i += 1) slides.push(slide(items[i], slides.length, insets));
+  if (!slides.length) return null;
+  if (slides.length === 1) return slides[0];
+  return { type: "PageView", key: "lat_hero", h: 480, autoPlayMs: 7000, children: slides };
+}
+
+// --- The body ----------------------------------------------------------------
+
+function latBody(s, active, insets) {
+  const side = { top: 0, bottom: 0, start: 16, end: 16 };
+  const rows = (s && s.rows) || [];
+  const hero = active === "inicio" && s && Array.isArray(s.hero) && s.hero.length ? s.hero : null;
+  const below = [];
+
+  if (!rows.length) {
+    if (s && s.loaded) {
+      below.push({ type: "emptyState", key: "lat_empty", title: "Sin contenido", text: "El catálogo no respondió." });
+    } else {
+      // Still on its way: a skeleton, never a spinner and never "no content" for a catalogue
+      // that has simply not arrived.
+      below.push({ type: "Skeleton", key: "lat_sk_1", shape: "card" });
+      below.push({ type: "Skeleton", key: "lat_sk_2", shape: "card" });
     }
-    hijos.push(card);
+  } else {
+    for (const row of rows) {
+      if (!row || !Array.isArray(row.items) || !row.items.length) continue;
+      below.push({
+        type: "titleRail", key: "lat_rail_" + row.id, title: row.title,
+        items: row.items, ref: row.ref || undefined, size: "medium",
+      });
+    }
   }
 
-  for (const row of rows) {
-    if (!row || !Array.isArray(row.items) || !row.items.length) continue;
-    hijos.push({ type: "titleRail", key: "riel_" + row.id, title: row.title, items: row.items, ref: row.ref });
-  }
+  const head = hero
+    ? heroView(hero, insets)
+    : { type: "Spacer", key: "lat_head_gap", h: rows.length ? 80 : 480 };
 
-  if (!hijos.length) {
-    hijos.push({ type: "emptyState", key: "vacio", title: "Sin contenido", text: "El catálogo no respondió." });
-  }
-
-  const scroll = pagina(hijos, { ...LATERAL, top: 0, bottom: 24 });
-  // The pill floats over the scroll, so it stays where it is while the rails move under it.
-  const cuerpo = inmersivo ? { type: "Stack", key: "capas", children: [scroll, pildora()] } : scroll;
-  const scaffold = { type: "Scaffold", key: "cine", body: cuerpo };
-  if (inmersivo) scaffold.immersive = true;
-  else scaffold.appBar = barraTv();
-  return scaffold;
+  return [
+    head,
+    { type: "Column", key: "lat_rows", gap: 24, padding: side, crossAxisAlignment: "stretch", children: below },
+    { type: "Spacer", key: "lat_end", h: 32 },
+  ];
 }
+
+// --- screen ------------------------------------------------------------------
 
 export async function screen(ctx) {
   await null; // a throw before the first await cannot be caught by our caller
-  const state = (ctx && ctx.state) || {};
+  const s = (ctx && ctx.state) || {};
 
-  if (!estaActivado()) return wallScreen(ctx, state.wall ? state.wall.error : "");
+  // The wall is decided here, at this very moment: the local flag first, and only when there is
+  // no flag does the panel get asked whether it wants a code at all.
+  if (!estaActivado()) {
+    const estado = await estadoRemoto();
+    if (estado.requires) return wallScreen(s, estado.url);
+  }
 
-  // `open` has not answered yet: there is no hero and no rows to draw, and calling an empty
-  // catalogue "no content" for a catalogue still on its way would be a lie the person can read.
-  if (!Array.isArray(state.rows)) return loadingScreen(ctx);
+  const tv = !!ctx && ctx.device === "tv";
+  let active = "inicio";
+  for (const t of TABS) if (t.value === s.tab) active = s.tab;
 
-  return cinemaScreen(ctx, state.hero || null, state.rows);
+  if (s.view === "menu") return menuView(active);
+
+  if (s.view === "search") {
+    const nodes = [{
+      type: "TextField", key: "lat_q", kind: "search",
+      labelText: "Buscar en LAT-ADD", labelTextEn: "Search LAT-ADD", onSubmitted: "search",
+    }];
+    if (s.searchItems && s.searchItems.length) {
+      nodes.push({
+        type: "titleGrid", key: "lat_search_grid", items: s.searchItems,
+        columns: { compact: 3, medium: 4, expanded: 6 },
+      });
+    } else if (s.query) {
+      nodes.push({
+        type: "Text", key: "lat_search_empty", text: "Sin resultados para " + s.query,
+        textEn: "No results for " + s.query, color: "muted",
+      });
+    }
+    return subScreen("lat_search", "Buscar", "Search", nodes);
+  }
+
+  const caps = (ctx && ctx.caps) || [];
+  const immersive = !tv && caps.indexOf("immersive") >= 0;
+  const insets = immersive ? insetsOf(ctx) : { top: 0, bottom: 0, left: 0, right: 0 };
+  const content = latBody(s, active, insets);
+  const back = active === "inicio" ? {} : { onBack: "nav.home" };
+  const search = roundButton("lat_search_btn", "search", "Buscar", "Search", "open_search");
+  const reload = roundButton("lat_refresh_btn", "refresh", "Recargar", "Reload", "refresh");
+
+  if (tv) {
+    return {
+      type: "Scaffold", key: "lat_screen", ...back,
+      appBar: {
+        type: "AppBar", key: "lat_appbar", mergeWithKinoBar: true, dense: true, divider: false,
+        leading: {
+          type: "IconButton", key: "lat_close", icon: "close",
+          labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true },
+        },
+        title: { type: "Row", key: "lat_title_row", gap: 16, children: [wordmark(), tabBar(active)] },
+        actions: [
+          { type: "IconButton", key: "lat_tv_search", icon: "search", labelText: "Buscar", labelTextEn: "Search", onPressed: "open_search" },
+          { type: "IconButton", key: "lat_tv_refresh", icon: "refresh", labelText: "Recargar", labelTextEn: "Reload", onPressed: "refresh" },
+        ],
+      },
+      body: { type: "SingleChildScrollView", key: "lat_scroll", children: content },
+    };
+  }
+
+  // The pill and the two buttons float over the scroll. Kino draws its own Close in the top
+  // end corner the moment the bar is gone, so the buttons are pushed further in than the safe
+  // area and that corner is left empty.
+  const top = insets.top + 8;
+  const end = insets.right + (immersive ? 64 : 12);
+  const layers = [
+    {
+      type: "SingleChildScrollView", key: "lat_scroll",
+      positioned: { top: 0, left: 0, right: 0, bottom: 0 }, children: content,
+    },
+    { ...pill(), positioned: { top, left: insets.left + 12 } },
+    { ...reload, positioned: { top, right: end + 56 } },
+    { ...search, positioned: { top, right: end } },
+  ];
+  const root = {
+    type: "Scaffold", key: "lat_screen", ...back,
+    body: { type: "Stack", key: "lat_cine", children: layers },
+  };
+  if (immersive) root.immersive = true;
+  return root;
 }
 
-// The catalogue for one screen: the banner and the rows, both trimmed for `state`.
-async function pantalla() {
-  const [hero, rows] = await Promise.all([heroBanner(), rowsFor(CATALOGS.map((c) => c.key))]);
-  return { hero, rows: rows.map(railRow) };
-}
+// --- screenEvent -------------------------------------------------------------
 
-export async function screenEvent({ name, arg, state, lang }) {
+export async function screenEvent(ev) {
   await null; // a throw before the first await cannot be caught by our caller
-
-  // The reserved first event: everything the screen draws is loaded here, once, and then the
-  // view is pure. A locked plugin loads nothing at all -- there is nothing to show.
-  if (name === "open") {
-    if (!estaActivado()) return { state: { hero: null, rows: [], wall: { error: "" } } };
-    return { state: { ...(await pantalla()), wall: { error: "" } } };
+  const name = ev && ev.name ? String(ev.name) : "";
+  const s = (ev && ev.state) || {};
+  let value = ev && ev.value !== undefined ? ev.value : ev && ev.arg;
+  if (typeof value === "string" && (value.charAt(0) === '"' || value.charAt(0) === "{")) {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      // left as text
+    }
   }
 
+  // The wall's Continuar. The code is read from the form here and spent here, and the API is
+  // called here and nowhere else.
   if (name === "betaContinue") {
-    if (estaActivado()) return { toast: "Ya está activado." };
-    // The field's own value, not a stored config: the code is typed here and spent here.
-    const codigo = (state && state.inputs && state.inputs.betaCode) || "";
+    if (estaActivado()) {
+      return { state: { view: "home", tab: "inicio" }, toast: "Ya está activado.", toastEn: "Already activated." };
+    }
+    let codeValue = value;
+    if (codeValue && typeof codeValue === "object") codeValue = codeValue.betaCode;
+    const codigo = String(codeValue || "").trim();
     const r = await validarCodigo(codigo);
-    if (!r.ok) return { state: { wall: { error: MOTIVOS[r.motivo] || WALL_ERROR } } };
-    // The flag was written by validarCodigo on the way out, so this answer can already load it.
+    if (!r.ok) return { state: { error: MOTIVOS[r.motivo] || WALL_ERROR } };
+    // The flag was written by validarCodigo on the way out, so this same answer can open the
+    // cinema with the catalogue already in it.
+    const st = await reloadTab(tabDef("inicio"), { rows: [] });
     return {
-      state: { ...(await pantalla()), wall: { error: "" } },
-      toast: lang === "en" ? "Beta activated." : "Beta activada.",
+      state: { ...st, error: null },
+      toast: ev && ev.lang === "en" ? "Beta activated." : "Beta activada.",
+      toastEn: "Beta activated.",
     };
   }
 
-  if (name === "heroPlay" || name === "heroInfo") {
-    const hero = (state && state.hero) || null;
-    if (!hero || !hero.ref) return null;
-    const kind = hero.kind === "series" ? "series" : "movie";
+  // The reserved first event: everything the screen draws is loaded here. The panel is asked
+  // first, so a wall that is up costs nothing but the wall: no catalogue is fetched behind it.
+  if (name === "open") {
+    if (!estaActivado()) {
+      const estado = await estadoRemoto();
+      if (estado.requires) return { state: { error: null, install: estado.url } };
+    }
+    return { state: await reloadTab(tabDef(s.tab), s) };
+  }
+
+  if (name === "tab") {
+    return { state: await reloadTab(tabDef(typeof value === "string" ? value : ""), s) };
+  }
+
+  if (name === "refresh") {
+    return { state: await reloadTab(tabDef(s.tab), s) };
+  }
+
+  if (name.indexOf("nav.") === 0) {
+    const target = name.slice(4);
+    if (target === "menu") return { state: { view: "menu" } };
+    return { state: await reloadTab(tabDef(target), s) };
+  }
+
+  if (name === "open_search") return { state: { view: "search" } };
+
+  if (name === "search") {
+    if (await requiereCodigo()) return null;
+    const q = String(typeof value === "string" ? value : (value && value.q) || "").trim();
+    if (!q) return null;
+    let items = [];
+    try {
+      items = await buscar(q, null);
+    } catch (e) {
+      kino.log("LAT-ADD screen search failed", e.message);
+    }
+    // `rows` is dropped on purpose: the grid does not draw them and `state` has one budget.
     return {
-      go:
-        name === "heroPlay"
-          ? { type: "play", ref: hero.ref, kind }
-          : { type: "title", ref: hero.ref, kind },
+      state: {
+        view: "search",
+        query: q,
+        searchItems: items.slice(0, 48).map(screenItem),
+        rows: [],
+      },
     };
   }
 
-  return null;
+  return { state: {} };
 }
-
 
 // The addon's base address. The token is the account: every stream is signed for it, and it is
 // what makes a link personal, so it ships sealed in the manifest rather than as a setting.
@@ -453,25 +818,9 @@ function valid(items) {
   return items.filter(Boolean);
 }
 
-// A rail draws a poster, a name and a line of metadata and nothing else, and the whole screen is
-// held in `state`, which Kino caps at 64 KB. The backdrop and the synopsis are what cost the most
-// bytes and what the rail never shows, so they are left behind here.
-function railItem(item) {
-  const out = { id: item.id, ref: item.ref, title: item.title, kind: item.kind };
-  if (item.ids) out.ids = item.ids;
-  if (item.poster) out.poster = item.poster;
-  if (item.year) out.year = item.year;
-  if (typeof item.rating === "number") out.rating = item.rating;
-  return out;
-}
-
-function railRow(row) {
-  return { ...row, items: (row.items || []).slice(0, SCREEN_ROW).map(railItem) };
-}
-
 export async function home() {
   await null; // a throw before the first await cannot be caught by our caller
-  requireBeta();
+  await requireBeta();
   return rowsFor(CATALOGS.map((c) => c.key));
 }
 
@@ -497,12 +846,12 @@ async function rowsFor(keys) {
 // The Kinora section: its own tabs, its own banner, and the rows Home shows grouped by what the
 // person came for. `hero.image` is a real backdrop from the addon's newest release, so the banner
 // turns over with the catalogue instead of pointing at a file that goes stale.
-const SECTION_TABS = [
-  { id: "peliculas", label: "Películas", rows: ["movies", "recent_movies", "anime_movies", "doomsday"] },
-  { id: "series", label: "Series", rows: ["series", "recent_series"] },
-  { id: "anime", label: "Anime", rows: ["anime", "recent_anime", "anime_movies"] },
-  { id: "kdrama", label: "K-Drama", rows: ["kdrama"] },
-];
+// The section's tabs are the screen's tabs without Inicio: one list, one source of truth.
+const SECTION_TABS = TABS.filter((t) => t.value !== "inicio").map((t) => ({
+  id: t.value,
+  label: t.label,
+  rows: t.rows,
+}));
 
 const HERO_TEXT =
   "Estrenos, clásicos y series latinas en reproducción directa. Sin descargas, sin esperas, en la calidad que traiga la fuente.";
@@ -530,7 +879,7 @@ async function heroBanner() {
 
 export async function section({ tab }) {
   await null; // a throw before the first await cannot be caught by our caller
-  requireBeta();
+  await requireBeta();
   const def = SECTION_TABS.find((t) => t.id === tab) || SECTION_TABS[0];
   const [hero, rows] = await Promise.all([heroBanner(), rowsFor(def.rows)]);
   return {
@@ -541,14 +890,12 @@ export async function section({ tab }) {
   };
 }
 
-export async function search(query) {
-  await null; // a throw before the first await cannot be caught by our caller
-  requireBeta();
-  const text = String(query.q || "").trim();
-  if (!text) return [];
+// The addon's loose bag-of-words search over its two searchable catalogs. Kino's search
+// capability and the screen's own search box share it: same needle, same ranking.
+async function buscar(text, hints) {
   const catalogs = CATALOGS.filter((c) => c.search);
   // `type` is only a hint in Kino, never a filter: order the addon's two searchable catalogs by it.
-  if (query.type === "series") catalogs.reverse();
+  if (hints && hints.type === "series") catalogs.reverse();
   const needle = encodeURIComponent(text);
   const seen = new Set();
   const found = [];
@@ -564,15 +911,26 @@ export async function search(query) {
       kino.log("LAT-ADD search failed", cat.key, e.message);
     }
   }
-  const titles = [text, query.originalTitle, ...(query.altTitles || [])].filter(Boolean);
+  const titles = [text, ...(hints && hints.titles ? hints.titles : [])].filter(Boolean);
   // The addon matches a loose bag of words; put the closest titles first but keep the rest,
   // because a series may rightly be listed under a title another language does not share.
   return kino.rank.sortBySimilarity(found, titles, (item) => item.title).slice(0, 100);
 }
 
+export async function search(query) {
+  await null; // a throw before the first await cannot be caught by our caller
+  await requireBeta();
+  const text = String(query.q || "").trim();
+  if (!text) return [];
+  return buscar(text, {
+    type: query.type,
+    titles: [query.originalTitle, ...(query.altTitles || [])],
+  });
+}
+
 export async function browse(ref, cursor) {
   await null;
-  requireBeta();
+  await requireBeta();
   const cat = CATALOGS.find((c) => c.key === ref);
   if (!cat) throw kino.error("not_found", "esa fila ya no existe");
   const skip = cursor === null || cursor === undefined ? 0 : Number(cursor);
@@ -591,7 +949,7 @@ function airDate(released) {
 
 export async function episodes(ref) {
   await null;
-  requireBeta();
+  await requireBeta();
   const id = String(ref || "").trim();
   if (!IMDB_ID.test(id)) throw kino.error("not_found", "id inválido");
   const data = await addon("/meta/series/" + id + ".json");
@@ -729,7 +1087,7 @@ async function honestUrl(url, stream) {
 
 export async function resolve(ref) {
   await null;
-  requireBeta();
+  await requireBeta();
   const target = String(ref || "").trim();
   const episode = EPISODE_REF.exec(target);
   const movie = IMDB_ID.exec(target);
