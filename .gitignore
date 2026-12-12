@@ -1,0 +1,13 @@
+# Local stand-ins the kit writes; never commit a real secret value.
+.kino-storage.json
+.kino-cookies.json
+.kino-shared.json
+.kino-secrets.json
+
+# The keepalive's own credentials and its run history.
+activity/config.json
+activity/state.json
+
+# The SDK vendored as its own clone (nested .git would break the history); sdk/ is the kit in use.
+_sdk/
+node_modules/

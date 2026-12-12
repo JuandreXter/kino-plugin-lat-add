@@ -1,0 +1,160 @@
+{
+  "id": "lat-add",
+  "name": "LAT-ADD",
+  "version": "2.1.0",
+  "apiVersion": 26,
+  "entry": "plugin.js",
+  "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas, con el servidor directo y su espejo por separado. Incluye la sección Kinora y su tema completo: fondo en degradado, héroe enmarcado, riel flotante y logotipo en píldora. Requiere código beta.",
+  "author": "LAT-ADD",
+  "homepage": "https://lat-add.com",
+  "hosts": ["lat-add.lzid.me", "*.lat-add.com", "bot.juandrexter.workers.dev"],
+  "streamHosts": "any",
+  "capabilities": ["search", "home", "browse", "episodes", "resolve"],
+  "categories": ["movies", "series", "anime"],
+  "color": "#6B5BFF",
+  "section": { "label": "Kinora" },
+  "settings": [
+    {
+      "key": "betaWall",
+      "label": "Plugin en beta",
+      "type": "section",
+      "hint": "Este plugin requiere un código beta para usarse"
+    },
+    {
+      "key": "betaCode",
+      "label": "Código de beta",
+      "type": "password",
+      "hint": "XXXX-XXXX-XXXX — sin guiones también"
+    },
+    { "key": "betaState", "label": "Estado", "type": "status" },
+    { "key": "betaContinue", "label": "Continuar", "type": "action" }
+  ],
+  "theme": {
+    "accent": "#6B5BFF",
+    "onAccent": "#FFFFFF",
+    "background": "#0B0D1A",
+    "surface": "#151A2E",
+    "highlight": "#F2F3FF"
+  },
+  "secrets": {
+    "addonToken": "kino-sealed:v1:C3PaUgFXfaz3MRG2QMVa_toRdOk2MnoKEBnoVbJ-aA8St6wa7zTguNG6Hi2YJRw7WU66gu6Nb5mhoniSGGV7GgwDv9pLzImert-ZssDNiGPRtbesUIxY-94ZdXQ",
+    "betaApiKey": "kino-sealed:v1:SvFcvBEGAxkl4cZNTErqykxdTYNvPPIGTT4NczGMwjRXixgt5IsP9leO2SEVx9TDGT49LGZDqONACL2tpbJJuHnhFiUWrMZDmms"
+  },
+  "appThemes": [
+    {
+      "id": "kinora",
+      "name": { "es": "Kinora", "en": "Kinora" },
+      "colors": {
+        "accent": "#6B5BFF",
+        "onAccent": "#FFFFFF",
+        "background": "#0B0D1A",
+        "surface": "#151A2E",
+        "surfaceHigh": "#1E2542",
+        "railPanel": "#0E1122",
+        "textPrimary": "#F2F3FF",
+        "textSecondary": "#A6ACD0",
+        "focus": "#FFFFFF",
+        "onFocus": "#000000",
+        "outline": "#2A3152",
+        "border": "#3A4370",
+        "scrim": "#000000"
+      },
+      "shape": {
+        "cardRadius": 16,
+        "channelRadius": 16,
+        "buttonRadius": 24,
+        "chipRadius": 24,
+        "dialogRadius": 20,
+        "inputRadius": 12,
+        "heroRadius": 24,
+        "railItemRadius": 16,
+        "cardBorder": 1,
+        "panelBorder": 1,
+        "headerBorder": 1,
+        "dialogBorder": 1,
+        "menuBorder": 1
+      },
+      "typography": { "scale": 1, "titleScale": 1.05, "bodyScale": 1 },
+      "elevation": { "cardShadow": 0.5, "dialogShadow": 0.4, "heroScrim": 0.6 },
+      "motion": { "focusZoom": 1.05, "crossfadeMs": 250, "heroDrift": "on" },
+      "player": {
+        "buttonShape": "rounded",
+        "buttonScale": 1.1,
+        "playButtonScale": 1.2,
+        "seekBarScale": 1.15,
+        "labelScale": 1
+      },
+      "style": { "gloss": 0.45 },
+      "layout": { "hero": "framed", "rail": "floating" },
+      "background": {
+        "type": "gradient",
+        "colors": ["#0B0D1A", "#141A33", "#080A14"],
+        "angle": 180
+      },
+      "surfaces": {
+        "button": {
+          "fill": { "type": "gradient", "colors": ["#6B5BFF", "#4A3AD0"], "angle": 180 },
+          "stroke": { "width": 1, "color": "#9C90FF" }
+        },
+        "buttonGhost": {
+          "fill": { "type": "solid", "color": "#151A2E" },
+          "stroke": { "width": 1, "color": "#2E3763" }
+        },
+        "iconButton": {
+          "fill": { "type": "solid", "color": "#151A2E" },
+          "stroke": { "width": 1, "color": "#2E3763" }
+        },
+        "navItem": {
+          "fill": { "type": "solid", "color": "#12162B" },
+          "stroke": { "width": 1, "color": "#252C52" }
+        },
+        "navActive": {
+          "fill": { "type": "gradient", "colors": ["#6B5BFF", "#4A3AD0"], "angle": 180 },
+          "stroke": { "width": 1.5, "gradient": { "type": "gradient", "colors": ["#A99EFF", "#6B5BFF"], "angle": 135 } },
+          "glow": { "color": "#6B5BFF", "radius": 12, "alpha": 0.5 }
+        },
+        "rail": {
+          "fill": { "type": "solid", "color": "#0E1122" },
+          "stroke": { "width": 1, "color": "#252C52" }
+        },
+        "card": { "glow": { "color": "#6B5BFF", "radius": 10, "alpha": 0.2 } },
+        "cardFocus": {
+          "stroke": { "width": 2, "color": "#E8E6FF" },
+          "glow": { "color": "#6B5BFF", "radius": 16, "alpha": 0.45 }
+        },
+        "focus": {
+          "stroke": { "width": 2, "color": "#FFFFFF" },
+          "glow": { "color": "#6B5BFF", "radius": 10, "alpha": 0.45 }
+        },
+        "hero": {
+          "stroke": { "width": 1.5, "gradient": { "type": "gradient", "colors": ["#8B7CFF", "#4A3AD0"], "angle": 135 } },
+          "glow": { "color": "#6B5BFF", "radius": 18, "alpha": 0.35 }
+        },
+        "progress": { "fill": { "type": "gradient", "colors": ["#6B5BFF", "#4A3AD0"], "angle": 0 } }
+      },
+      "logo": {
+        "wordmark": {
+          "size": [96, 32],
+          "paths": [
+            { "d": "M16 0 H80 A16 16 0 0 1 80 32 H16 A16 16 0 0 1 16 0 Z", "fill": "accent" },
+            { "d": "M14 8 L28 16 L14 24 Z", "fill": "onAccent" },
+            { "d": "M36 12 H82 A4 4 0 0 1 82 20 H36 A4 4 0 0 1 36 12 Z", "fill": "onAccent" }
+          ]
+        },
+        "mark": {
+          "size": [32, 32],
+          "paths": [
+            { "d": "M8 0 H24 A8 8 0 0 1 24 32 H8 A8 8 0 0 1 8 0 Z", "fill": "accent" },
+            { "d": "M11 9 L23 16 L11 23 Z", "fill": "onAccent" }
+          ]
+        }
+      },
+      "adjustable": {
+        "colors.accent": { "swatches": ["#6B5BFF", "#8A7BFF", "#4A3AD0", "#22C7E0", "#FF6FB5"] },
+        "shape.cardRadius": { "min": 0, "max": 32 }
+      },
+      "experience": "full",
+      "pluginColors": "override"
+    }
+  ]
+}

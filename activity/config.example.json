@@ -1,0 +1,13 @@
+{
+  "token": "",
+  "channelId": "",
+  "addonUrl": "https://lat-add.lzid.me/xw30q9PEUpWNNLaOM5NeUpcMFdyXuGKx",
+  "strategy": "days",
+  "distinctDaysPerWeek": 3,
+  "messagesPerDay": 2,
+  "monthlyTarget": 30,
+  "minGapMinutes": 50,
+  "windowHours": [12, 23],
+  "quietHours": [1, 8],
+  "dryRun": false
+}
