@@ -1,13 +1,13 @@
 {
   "id": "lat-add",
   "name": "LAT-ADD",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "apiVersion": 35,
   "entry": "plugin.js",
   "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas, con el servidor directo y su espejo por separado. Pantalla inmersiva con héroe grande y muro de activación beta. Requiere código beta.",
   "author": "LAT-ADD",
   "homepage": "https://lat-add.com",
-  "hosts": ["lat-add.lzid.me", "*.lat-add.com", "bot.juandrexter.workers.dev"],
+  "hosts": ["lat-add.lzid.me", "*.lat-add.com", "bot.juandrexter.workers.dev", "lat-add.juandrexter.workers.dev"],
   "streamHosts": "any",
   "capabilities": ["screen", "search", "home", "browse", "episodes", "resolve"],
   "categories": ["movies", "series", "anime"],
@@ -31,6 +31,7 @@
   },
   "secrets": {
     "addonToken": "kino-sealed:v1:C3PaUgFXfaz3MRG2QMVa_toRdOk2MnoKEBnoVbJ-aA8St6wa7zTguNG6Hi2YJRw7WU66gu6Nb5mhoniSGGV7GgwDv9pLzImert-ZssDNiGPRtbesUIxY-94ZdXQ",
-    "betaApiKey": "kino-sealed:v1:SvFcvBEGAxkl4cZNTErqykxdTYNvPPIGTT4NczGMwjRXixgt5IsP9leO2SEVx9TDGT49LGZDqONACL2tpbJJuHnhFiUWrMZDmms"
+    "betaApiKey": "kino-sealed:v1:SvFcvBEGAxkl4cZNTErqykxdTYNvPPIGTT4NczGMwjRXixgt5IsP9leO2SEVx9TDGT49LGZDqONACL2tpbJJuHnhFiUWrMZDmms",
+    "proxyToken": "kino-sealed:v1:bMxVYHsTtzN56WWTEQ87QN7WhdusgFA4ez8FVY6fLSIWQPiyWJ9z232DXrqmE54KIxLe-2C3HoM33SfeCiqE-pai7QhQ1p_giEFTe6UVMNBiLWi_zqhwgmgEPcpaGyjT2LBzYtiUWQ"
   }
 }

@@ -1085,6 +1085,23 @@ async function honestUrl(url, stream) {
   return url;
 }
 
+const PUERTA = "https://lat-add.juandrexter.workers.dev";
+
+function envuelto(url, ref, bytes) {
+  const t = kino.secret("proxyToken");
+  if (!t) return url;
+  const q =
+    "k=" +
+    encodeURIComponent(ref) +
+    "&want=" +
+    String(Math.max(0, Math.round(bytes || 0))) +
+    "&t=" +
+    encodeURIComponent(t) +
+    "&u=" +
+    encodeURIComponent(url);
+  return PUERTA + "/v1/play?" + q;
+}
+
 export async function resolve(ref) {
   await null;
   await requireBeta();
@@ -1122,7 +1139,11 @@ export async function resolve(ref) {
   for (const c of copies) {
     if (used.has(c.url)) continue;
     used.add(c.url);
-    out.push({ url: c.url, label: c.label, expiresInSeconds: c.expiresInSeconds });
+    out.push({
+      url: envuelto(c.url, target, Math.round(advertisedGiB(c.stream && c.stream.title) * 1024 ** 3)),
+      label: c.label,
+      expiresInSeconds: c.expiresInSeconds,
+    });
   }
   const stream = { url: out[0].url, label: out[0].label, expiresInSeconds: out[0].expiresInSeconds };
   if (out.length > 1) stream.alternatives = out.slice(1, 9);
