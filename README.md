@@ -56,5 +56,5 @@ node sdk/run.mjs . screen                    # la pantalla: el muro si no hay ma
 node sdk/run.mjs . home                      # debe responder "Beta bloqueada"
 node sdk/run.mjs . resolve tt0903624
 node palette.mjs                             # las reglas de contraste del tema
-node _test-screen.mjs                        # la pantalla completa, 41 comprobaciones
+node _test-screen.mjs                        # la pantalla completa, 65 comprobaciones
 ```

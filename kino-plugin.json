@@ -1,7 +1,7 @@
 {
   "id": "lat-add",
   "name": "LAT-ADD",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "apiVersion": 35,
   "entry": "plugin.js",
   "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas, con el servidor directo y su espejo por separado. Pantalla inmersiva con héroe grande y muro de activación beta. Requiere código beta.",
@@ -12,7 +12,15 @@
   "capabilities": ["screen", "search", "home", "browse", "episodes", "resolve"],
   "categories": ["movies", "series", "anime"],
   "color": "#6B5BFF",
-  "screen": { "label": "LAT-ADD", "labelEn": "LAT-ADD", "icon": "movie", "menuOpens": "both" },
+  "screen": {
+    "label": "LAT-ADD",
+    "labelEn": "LAT-ADD",
+    "icon": "movie",
+    "menuOpens": "screen",
+    "opensFrom": ["menu", "settings"],
+    "settingsButton": { "label": "Abrir LAT-ADD", "labelEn": "Open LAT-ADD" },
+    "settingsIn": "screen"
+  },
   "section": { "label": "Kinora" },
   "theme": {
     "accent": "#6B5BFF",

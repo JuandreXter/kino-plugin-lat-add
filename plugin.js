@@ -164,65 +164,145 @@ const MOTIVOS = {
 const WALL_TITULO = "Plugin en beta";
 const WALL_TEXTO = "Este plugin requiere un código beta para usarse";
 const WALL_ERROR = "Código inválido.";
+
 // Kino snaps a node's width and height to its own scale and drops anything off it, so a spacer
 // that asks for 56 dp is not a little off -- it is not drawn at all. A per-size value names size
 // classes, not devices, and one invalid class drops the whole node.
 const SIZE_SCALE = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640];
 const HERO_HEIGHT = { compact: 240, expanded: 400 };
+const PILL_H = 48;
 
 function escala(n) {
   for (const v of SIZE_SCALE) if (v >= n) return v;
   return SIZE_SCALE[SIZE_SCALE.length - 1];
 }
 
-// An immersive screen runs edge to edge, so its own top band has to clear the safe area -- and
-// leave the corner where Kino draws its floating Close free. Nothing is immersive on a TV, and
-// without immersive Kino already draws a bar above the body, so the band is not needed at all.
-function topPad(inmersivo, insets) {
-  if (!inmersivo) return 0;
-  const top = insets && Number(insets.top) > 0 ? Number(insets.top) : 0;
-  return escala(top + 56);
+// `immersive` is a phone and desktop feature. On a TV it would take away the bar that the remote
+// needs to leave with, so the TV always draws the ordinary bar and never claims the edge.
+function esTv(ctx) {
+  return !!ctx && ctx.device === "tv";
 }
-
-function tope(inmersivo, insets) {
-  const h = topPad(inmersivo, insets);
-  return h ? [{ type: "SizedBox", height: h }] : [];
+function esInmersivo(ctx) {
+  return !esTv(ctx) && Array.isArray(ctx && ctx.caps) && ctx.caps.indexOf("immersive") >= 0;
 }
-
-function wallScreen(inmersivo, insets, aviso) {
+function insetsDe(ctx, inmersivo) {
+  const i = inmersivo && ctx && ctx.insets ? ctx.insets : {};
   return {
-    type: "Scaffold",
-    immersive: inmersivo,
-    body: {
-      type: "Column",
-      padding: 24,
-      gap: 16,
-      mainAxisSize: "min",
-      children: [
-        ...tope(inmersivo, insets),
-        { type: "Text", text: WALL_TITULO, textEn: "Plugin in beta", style: "h3", color: "primary" },
-        { type: "Text", text: WALL_TEXTO, textEn: "This plugin needs a beta code to be used", style: "body" },
-        {
-          type: "TextField",
-          key: "betaCode",
-          labelText: "Código de beta",
-          labelTextEn: "Beta code",
-          obscureText: true,
-          onSubmitted: "betaContinue",
-        },
-        ...(aviso ? [{ type: "Text", text: aviso, style: "body", color: "error" }] : []),
-        { type: "ElevatedButton", labelText: "Continuar", labelTextEn: "Continue", onPressed: "betaContinue" },
-      ],
-    },
+    top: Number(i.top) || 0,
+    bottom: Number(i.bottom) || 0,
+    left: Number(i.left) || 0,
+    right: Number(i.right) || 0,
   };
 }
 
-function cinemaScreen(inmersivo, insets, hero, rows) {
-  const children = [...tope(inmersivo, insets)];
+// A per-side padding is spelled `start`/`end`, never `left`/`right` -- those exist only inside
+// `positioned`, and a `padding` object with unknown keys is dropped whole, which would leave the
+// rails touching both edges of the screen.
+const LATERAL = { start: 16, end: 16 };
+
+// The canvas does not scroll by itself: a root `Column` taller than the window is cut, so every
+// page wraps its Column in a SingleChildScrollView. That is the whole reason the rails below the
+// fold are reachable at all.
+function pagina(children, padding) {
+  return {
+    type: "SingleChildScrollView",
+    key: "scroll",
+    children: [{ type: "Column", key: "contenido", padding, gap: 16, children }],
+  };
+}
+
+// Kino draws its own floating Close in the top end corner the moment the bar is gone, so the
+// pill sits at the start edge and that corner stays empty.
+function pildora() {
+  return {
+    type: "Row",
+    key: "pildora",
+    h: PILL_H,
+    radius: "full",
+    background: "surface",
+    padding: { start: 16, end: 24 },
+    gap: 8,
+    crossAxisAlignment: "center",
+    positioned: { top: 16, left: 16 },
+    children: [
+      { type: "Icon", key: "pildora_icon", name: "movie" },
+      { type: "Text", key: "pildora_text", text: "LAT-ADD", style: "body" },
+    ],
+  };
+}
+
+// The TV has no floating Close and no phone strip, so it gets the compact bar every screen of a
+// plugin uses: merged with Kino's own, dense, and with a leading that really exits.
+function barraTv() {
+  return {
+    type: "AppBar",
+    key: "barra",
+    mergeWithKinoBar: true,
+    dense: true,
+    divider: false,
+    leading: {
+      type: "IconButton",
+      key: "barra_salir",
+      icon: "close",
+      labelText: "Cerrar",
+      labelTextEn: "Close",
+      onPressed: { close: true },
+    },
+    title: "LAT-ADD",
+    titleEn: "LAT-ADD",
+  };
+}
+
+function armazon(key, hijos, padding, ctx) {
+  const inmersivo = esInmersivo(ctx);
+  const scaffold = { type: "Scaffold", key, body: pagina(hijos, padding) };
+  if (inmersivo) scaffold.immersive = true;
+  else scaffold.appBar = barraTv();
+  return scaffold;
+}
+
+function wallScreen(ctx, aviso) {
+  const inmersivo = esInmersivo(ctx);
+  const banda = inmersivo ? escala(insetsDe(ctx, inmersivo).top + 56) : 0;
+  const hijos = [
+    ...(banda ? [{ type: "SizedBox", key: "banda", height: banda }] : []),
+    { type: "Text", key: "muro_titulo", text: WALL_TITULO, textEn: "Plugin in beta", style: "h3", color: "primary" },
+    { type: "Text", key: "muro_texto", text: WALL_TEXTO, textEn: "This plugin needs a beta code to be used", style: "body" },
+    {
+      type: "TextField",
+      key: "betaCode",
+      labelText: "Código de beta",
+      labelTextEn: "Beta code",
+      obscureText: true,
+      onSubmitted: "betaContinue",
+    },
+    ...(aviso ? [{ type: "Text", key: "muro_aviso", text: aviso, style: "body", color: "error" }] : []),
+    { type: "ElevatedButton", key: "muro_seguir", labelText: "Continuar", labelTextEn: "Continue", onPressed: "betaContinue" },
+  ];
+  return armazon("muro", hijos, 24, ctx);
+}
+
+// What the screen shows while `open` has not answered: a skeleton, not a spinner, and never an
+// "empty catalogue" for a catalogue that has simply not arrived yet.
+function loadingScreen(ctx) {
+  const hijos = [
+    { type: "Skeleton", key: "carga_hero", shape: "card" },
+    { type: "Skeleton", key: "carga_1", shape: "line" },
+    { type: "Skeleton", key: "carga_2", shape: "line" },
+    { type: "Skeleton", key: "carga_3", shape: "block" },
+  ];
+  return armazon("carga", hijos, LATERAL, ctx);
+}
+
+function cinemaScreen(ctx, hero, rows) {
+  const inmersivo = esInmersivo(ctx);
+  const hijos = [];
+  if (inmersivo) hijos.push({ type: "SizedBox", key: "banda", height: escala(insetsDe(ctx, true).top + 56) });
 
   if (hero) {
     const card = {
       type: "heroCard",
+      key: "hero",
       h: HERO_HEIGHT,
       title: hero.title,
       text: hero.text,
@@ -230,46 +310,42 @@ function cinemaScreen(inmersivo, insets, hero, rows) {
     };
     if (hero.ref) {
       card.buttons = [
-        { type: "ElevatedButton", labelText: "Reproducir", labelTextEn: "Play", onPressed: "heroPlay" },
-        { type: "OutlinedButton", labelText: "Ficha", labelTextEn: "Details", onPressed: "heroInfo" },
+        { type: "ElevatedButton", key: "hero_jugar", labelText: "Reproducir", labelTextEn: "Play", onPressed: "heroPlay" },
+        { type: "OutlinedButton", key: "hero_ficha", labelText: "Ficha", labelTextEn: "Details", onPressed: "heroInfo" },
       ];
     }
-    children.push(card);
+    hijos.push(card);
   }
 
   for (const row of rows) {
     if (!row || !Array.isArray(row.items) || !row.items.length) continue;
-    children.push({ type: "titleRail", title: row.title, items: row.items, ref: row.ref });
+    hijos.push({ type: "titleRail", key: "riel_" + row.id, title: row.title, items: row.items, ref: row.ref });
   }
 
-  if (!rows.length) {
-    children.push({ type: "emptyState", title: "Sin contenido", text: "El catálogo no respondió." });
+  if (!hijos.length) {
+    hijos.push({ type: "emptyState", key: "vacio", title: "Sin contenido", text: "El catálogo no respondió." });
   }
 
-  return {
-    type: "Scaffold",
-    immersive: inmersivo,
-    body: { type: "Column", padding: { left: 16, right: 16, top: 0, bottom: 24 }, gap: 16, children },
-  };
+  const scroll = pagina(hijos, { ...LATERAL, top: 0, bottom: 24 });
+  // The pill floats over the scroll, so it stays where it is while the rails move under it.
+  const cuerpo = inmersivo ? { type: "Stack", key: "capas", children: [scroll, pildora()] } : scroll;
+  const scaffold = { type: "Scaffold", key: "cine", body: cuerpo };
+  if (inmersivo) scaffold.immersive = true;
+  else scaffold.appBar = barraTv();
+  return scaffold;
 }
 
-export async function screen({ state, caps, insets }) {
+export async function screen(ctx) {
   await null; // a throw before the first await cannot be caught by our caller
+  const state = (ctx && ctx.state) || {};
 
-  // Feature-detected: an older Kino sends no `caps` at all and draws its own bar, so the screen
-  // then falls back to the ordinary layout instead of claiming an edge it will not get.
-  const inmersivo = Array.isArray(caps) && caps.includes("immersive");
+  if (!estaActivado()) return wallScreen(ctx, state.wall ? state.wall.error : "");
 
-  if (!estaActivado()) {
-    return wallScreen(inmersivo, insets, state && state.wall ? state.wall.error : "");
-  }
+  // `open` has not answered yet: there is no hero and no rows to draw, and calling an empty
+  // catalogue "no content" for a catalogue still on its way would be a lie the person can read.
+  if (!Array.isArray(state.rows)) return loadingScreen(ctx);
 
-  return cinemaScreen(
-    inmersivo,
-    insets,
-    (state && state.hero) || null,
-    (state && Array.isArray(state.rows) && state.rows) || [],
-  );
+  return cinemaScreen(ctx, state.hero || null, state.rows);
 }
 
 // The catalogue for one screen: the banner and the rows, both trimmed for `state`.
