@@ -1,7 +1,7 @@
 {
   "id": "lat-add",
   "name": "LAT-ADD",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "apiVersion": 26,
   "entry": "plugin.js",
   "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas, con el servidor directo y su espejo por separado. Incluye la sección Kinora y su tema completo: fondo en degradado, héroe enmarcado, riel flotante y logotipo en píldora. Requiere código beta.",
