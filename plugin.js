@@ -53,6 +53,9 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 // -- it is asked for each time it is needed, which is what makes the switch immediate.
 
 const PLUGIN_ID = "lat-add";
+// Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
+// pasted from a phone says at once which build produced it.
+const VERSION = "2.4.2";
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
 const BETA_KEY = "beta:activation";
 const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
@@ -98,22 +101,30 @@ async function estadoRemoto() {
       timeoutMs: 6000,
     });
   } catch (e) {
-    kino.log("LAT-ADD plugin status unreachable", (e && e.message) || e);
+    kino.log("LAT-ADD pared: sin respuesta (" + ((e && e.message) || e) + ") -> bloqueada");
     return { requires: true, url: null };
   }
   if (res.status === 401 || res.status === 404) {
-    kino.log("LAT-ADD plugin status", res.status);
+    // Our side of the setup, not the person's: read as "no code needed", never as a bad code.
+    kino.log("LAT-ADD pared: configuracion " + res.status + " -> sin codigo");
     return { requires: false, url: null };
   }
-  if (res.status < 200 || res.status >= 300) return { requires: true, url: null };
+  if (res.status < 200 || res.status >= 300) {
+    kino.log("LAT-ADD pared: http " + res.status + " -> bloqueada");
+    return { requires: true, url: null };
+  }
 
   let data;
   try {
     data = res.json();
   } catch {
+    kino.log("LAT-ADD pared: respuesta ilegible -> bloqueada");
     return { requires: true, url: null };
   }
-  if (!data || typeof data !== "object") return { requires: true, url: null };
+  if (!data || typeof data !== "object") {
+    kino.log("LAT-ADD pared: cuerpo raro -> bloqueada");
+    return { requires: true, url: null };
+  }
 
   // `requires_code` is the panel's own answer. An answer without it is an answer we did not
   // expect, so it fails closed: the pair it is built from is only a fallback for a panel that
@@ -127,6 +138,7 @@ async function estadoRemoto() {
     typeof data.install_url === "string" && /^https:\/\//.test(data.install_url)
       ? data.install_url
       : null;
+  kino.log("LAT-ADD pared: requiere codigo=" + requires + (url ? " con enlace" : ""));
   return { requires, url };
 }
 
@@ -140,6 +152,7 @@ async function requiereCodigo() {
 async function requireBeta() {
   if (estaActivado()) return;
   if (!(await estadoRemoto()).requires) return; // the panel has the plugin open: no code
+  kino.log("LAT-ADD beta: bloqueada, falta codigo");
   throw kino.error("auth_required", "beta blocked", { userMessage: BLOCKED_MSG });
 }
 
@@ -149,7 +162,7 @@ async function requireBeta() {
  * Validate a code against the bot. Only ever called when the person types one: this is the single
  * moment a code can burn, and a second call with the same code returns `already_used`.
  */
-async function validarCodigo(codigo) {
+async function canjearCodigo(codigo) {
   const clean = String(codigo || "").trim();
   if (!clean) return { ok: false, motivo: "vacio" };
   // Client-side first: an empty or malformed code must never reach the server (missing_code).
@@ -201,6 +214,16 @@ async function validarCodigo(codigo) {
     }),
   );
   return { ok: true };
+}
+
+/**
+ * The same answer, plus one line for the Registro: the outcome and the reason, never the code
+ * itself -- a code in a log is a code anyone reading the log can spend.
+ */
+async function validarCodigo(codigo) {
+  const r = await canjearCodigo(codigo);
+  kino.log("LAT-ADD codigo: " + (r.ok ? "activado" : "rechazado (" + r.motivo + ")"));
+  return r;
 }
 
 const MOTIVOS = {
@@ -1086,24 +1109,67 @@ async function honestUrl(url, stream) {
 }
 
 const PUERTA = "https://lat-add.juandrexter.workers.dev";
+const CANAL_MAX = 4;
 
-function envuelto(url, ref, bytes) {
-  const t = kino.secret("proxyToken");
-  if (!t) return url;
-  const q =
-    "k=" +
-    encodeURIComponent(ref) +
-    "&want=" +
-    String(Math.max(0, Math.round(bytes || 0))) +
-    "&t=" +
-    encodeURIComponent(t) +
-    "&u=" +
-    encodeURIComponent(url);
-  return PUERTA + "/v1/play?" + q;
+/**
+ * Ask the link service for the addresses it will serve, and hand those to the player.
+ *
+ * A sealed secret only becomes its value inside kino.fetch: passed straight into a URL the player
+ * fetches, the marker travels as text and is refused. So the marker is spent here, in a request
+ * this plugin makes itself, and what comes back is an address that carries no secret at all.
+ *
+ * Null when there is no seal or the service will not answer: the caller then offers the origin
+ * link itself, which is how the plugin behaved before, rather than a title that cannot start.
+ */
+async function pedirEnlaces(ref, enlaces, bytes) {
+  let t;
+  try {
+    t = kino.secret("proxyToken");
+  } catch (e) {
+    kino.log("LAT-ADD canal: sin sello (" + ((e && e.message) || e) + ")");
+    return null;
+  }
+  if (!t) {
+    kino.log("LAT-ADD canal: sin sello");
+    return null;
+  }
+
+  const q = ["k=" + encodeURIComponent(ref), "want=" + String(Math.max(0, Math.round(bytes || 0)))];
+  for (const u of enlaces.slice(0, CANAL_MAX)) q.push("u=" + encodeURIComponent(u));
+  q.push("t=" + encodeURIComponent(t));
+
+  const t0 = Date.now();
+  try {
+    const r = await kino.fetch(PUERTA + "/v1/link?" + q.join("&"), { timeoutMs: 10000 });
+    const ms = Date.now() - t0;
+    if (!r.ok) {
+      kino.log("LAT-ADD canal: http " + r.status + " ms=" + ms);
+      return null;
+    }
+    const data = r.json();
+    const urls = data && Array.isArray(data.urls) ? data.urls.filter((x) => typeof x === "string" && x) : [];
+    if (!urls.length) {
+      kino.log("LAT-ADD canal: sin direcciones ms=" + ms);
+      return null;
+    }
+    kino.log(
+      "LAT-ADD canal: listo copias=" +
+        urls.length +
+        " verificado=" +
+        (data.verificado === true ? "si" : "no") +
+        " ms=" +
+        ms,
+    );
+    return urls;
+  } catch (e) {
+    kino.log("LAT-ADD canal: " + ((e && (e.code || e.message)) || e) + " ms=" + (Date.now() - t0));
+    return null;
+  }
 }
 
 export async function resolve(ref) {
   await null;
+  const t0 = Date.now();
   await requireBeta();
   const target = String(ref || "").trim();
   const episode = EPISODE_REF.exec(target);
@@ -1140,12 +1206,82 @@ export async function resolve(ref) {
     if (used.has(c.url)) continue;
     used.add(c.url);
     out.push({
-      url: envuelto(c.url, target, Math.round(advertisedGiB(c.stream && c.stream.title) * 1024 ** 3)),
+      url: c.url,
+      want: Math.round(advertisedGiB(c.stream && c.stream.title) * 1024 ** 3),
       label: c.label,
       expiresInSeconds: c.expiresInSeconds,
     });
   }
+
+  // One call swaps the sealed marker for addresses on the link service; a copy it does not
+  // answer for keeps its own link, so a fault there costs that copy and not the title.
+  const direcciones = await pedirEnlaces(target, out.map((o) => o.url), out[0].want);
+  if (direcciones) {
+    for (let i = 0; i < out.length && i < direcciones.length; i++) out[i].url = direcciones[i];
+  }
+
   const stream = { url: out[0].url, label: out[0].label, expiresInSeconds: out[0].expiresInSeconds };
   if (out.length > 1) stream.alternatives = out.slice(1, 9);
+  kino.log(
+    "LAT-ADD resolve " +
+      target +
+      " copias=" +
+      out.length +
+      " canal=" +
+      (direcciones ? "si" : "no") +
+      " ms=" +
+      (Date.now() - t0),
+  );
   return stream;
 }
+
+// --- The lines the log opens with -------------------------------------------
+//
+// Three lines per run, and nothing in them anyone could spend: which build, which Kino, whether
+// each sealed name is declared -- a marker exists or it does not, the value itself never being
+// visible to this code -- and whether the link service is answering from here. Every line
+// that follows can be measured against these.
+
+function estadoSello(nombre) {
+  try {
+    return kino.secret(nombre) ? "marcador" : "vacio";
+  } catch {
+    return "falta";
+  }
+}
+
+function arranque() {
+  try {
+    const sellos = ["addonToken", "betaApiKey", "proxyToken"]
+      .map((n) => n + "=" + estadoSello(n))
+      .join(" ");
+    kino.log(
+      "LAT-ADD v" +
+        VERSION +
+        " arranca | kino " +
+        (kino.appVersion || "?") +
+        " api " +
+        (kino.apiVersion || "?") +
+        " | " +
+        (kino.device || "sin dispositivo") +
+        " " +
+        (kino.lang || ""),
+    );
+    kino.log("LAT-ADD sellos " + sellos);
+    kino.log(
+      "LAT-ADD canal " +
+        PUERTA +
+        " " +
+        (estadoSello("proxyToken") === "marcador" ? "listo" : "no disponible"),
+    );
+  } catch (e) {
+    // A log line is never allowed to be the reason the plugin fails to load.
+    try {
+      kino.log("LAT-ADD arranque: " + ((e && e.message) || e));
+    } catch {
+      /* nothing left to do */
+    }
+  }
+}
+
+arranque();
