@@ -11,6 +11,9 @@
 // The addon is a plain Stremio API under <server>/<token>/: /catalog, /meta and /stream.
 
 const ROW_SIZE = 30;
+// The screen keeps its rows inside `state`, and Kino refuses a state patch over 64 KB, so the
+// screen's rows are shorter than Home's and carry only what a rail draws.
+const SCREEN_ROW = 20;
 const PAGE_SIZE = 100; // Kino's "Ver más" cap, and the addon's own page size
 const MAX_SKIP = 20000;
 const DEFAULT_EXPIRY_S = 3600;
@@ -150,27 +153,167 @@ const MOTIVOS = {
   config: "Error de configuración del plugin. Avisa al autor.",
 };
 
-// --- The settings form (the wall itself) ------------------------------------
+// --- The screen: the cinema view, and the wall ------------------------------
+//
+// The wall stopped being a settings form: it is now the first thing `screen()` draws while the
+// plugin is still locked, and settings is gone from the manifest. `screen` is a pure view and
+// does no network work, so the catalogue is loaded once by `open` -- the reserved first event --
+// and held in `state`; the code is read from `state.inputs` when Continuar is pressed, and only
+// then is the API called.
 
-export async function settingsStatus() {
-  await null; // a throw before the first await cannot be caught by our caller
-  const activo = estaActivado();
+const WALL_TITULO = "Plugin en beta";
+const WALL_TEXTO = "Este plugin requiere un código beta para usarse";
+const WALL_ERROR = "Código inválido.";
+// Kino snaps a node's width and height to its own scale and drops anything off it, so a spacer
+// that asks for 56 dp is not a little off -- it is not drawn at all. A per-size value names size
+// classes, not devices, and one invalid class drops the whole node.
+const SIZE_SCALE = [16, 24, 32, 40, 48, 64, 80, 96, 120, 160, 200, 240, 320, 400, 480, 560, 640];
+const HERO_HEIGHT = { compact: 240, expanded: 400 };
+
+function escala(n) {
+  for (const v of SIZE_SCALE) if (v >= n) return v;
+  return SIZE_SCALE[SIZE_SCALE.length - 1];
+}
+
+// An immersive screen runs edge to edge, so its own top band has to clear the safe area -- and
+// leave the corner where Kino draws its floating Close free. Nothing is immersive on a TV, and
+// without immersive Kino already draws a bar above the body, so the band is not needed at all.
+function topPad(inmersivo, insets) {
+  if (!inmersivo) return 0;
+  const top = insets && Number(insets.top) > 0 ? Number(insets.top) : 0;
+  return escala(top + 56);
+}
+
+function tope(inmersivo, insets) {
+  const h = topPad(inmersivo, insets);
+  return h ? [{ type: "SizedBox", height: h }] : [];
+}
+
+function wallScreen(inmersivo, insets, aviso) {
   return {
-    betaState: activo ? "Beta activada" : BLOCKED_MSG,
-    // Once it is open the field and the button have no job left, so the form stops offering them.
-    ...(activo ? { hide: ["betaCode", "betaContinue"] } : {}),
+    type: "Scaffold",
+    immersive: inmersivo,
+    body: {
+      type: "Column",
+      padding: 24,
+      gap: 16,
+      mainAxisSize: "min",
+      children: [
+        ...tope(inmersivo, insets),
+        { type: "Text", text: WALL_TITULO, textEn: "Plugin in beta", style: "h3", color: "primary" },
+        { type: "Text", text: WALL_TEXTO, textEn: "This plugin needs a beta code to be used", style: "body" },
+        {
+          type: "TextField",
+          key: "betaCode",
+          labelText: "Código de beta",
+          labelTextEn: "Beta code",
+          obscureText: true,
+          onSubmitted: "betaContinue",
+        },
+        ...(aviso ? [{ type: "Text", text: aviso, style: "body", color: "error" }] : []),
+        { type: "ElevatedButton", labelText: "Continuar", labelTextEn: "Continue", onPressed: "betaContinue" },
+      ],
+    },
   };
 }
 
-export async function action(key) {
+function cinemaScreen(inmersivo, insets, hero, rows) {
+  const children = [...tope(inmersivo, insets)];
+
+  if (hero) {
+    const card = {
+      type: "heroCard",
+      h: HERO_HEIGHT,
+      title: hero.title,
+      text: hero.text,
+      ...(hero.image ? { image: hero.image } : {}),
+    };
+    if (hero.ref) {
+      card.buttons = [
+        { type: "ElevatedButton", labelText: "Reproducir", labelTextEn: "Play", onPressed: "heroPlay" },
+        { type: "OutlinedButton", labelText: "Ficha", labelTextEn: "Details", onPressed: "heroInfo" },
+      ];
+    }
+    children.push(card);
+  }
+
+  for (const row of rows) {
+    if (!row || !Array.isArray(row.items) || !row.items.length) continue;
+    children.push({ type: "titleRail", title: row.title, items: row.items, ref: row.ref });
+  }
+
+  if (!rows.length) {
+    children.push({ type: "emptyState", title: "Sin contenido", text: "El catálogo no respondió." });
+  }
+
+  return {
+    type: "Scaffold",
+    immersive: inmersivo,
+    body: { type: "Column", padding: { left: 16, right: 16, top: 0, bottom: 24 }, gap: 16, children },
+  };
+}
+
+export async function screen({ state, caps, insets }) {
   await null; // a throw before the first await cannot be caught by our caller
-  if (key !== "betaContinue") return null;
 
-  if (estaActivado()) return { message: "Ya está activado." };
+  // Feature-detected: an older Kino sends no `caps` at all and draws its own bar, so the screen
+  // then falls back to the ordinary layout instead of claiming an edge it will not get.
+  const inmersivo = Array.isArray(caps) && caps.includes("immersive");
 
-  const r = await validarCodigo(kino.config.get("betaCode"));
-  if (!r.ok) return { message: MOTIVOS[r.motivo] || MOTIVOS.not_found };
-  return { message: "Beta activada. Ya puedes usar el plugin." };
+  if (!estaActivado()) {
+    return wallScreen(inmersivo, insets, state && state.wall ? state.wall.error : "");
+  }
+
+  return cinemaScreen(
+    inmersivo,
+    insets,
+    (state && state.hero) || null,
+    (state && Array.isArray(state.rows) && state.rows) || [],
+  );
+}
+
+// The catalogue for one screen: the banner and the rows, both trimmed for `state`.
+async function pantalla() {
+  const [hero, rows] = await Promise.all([heroBanner(), rowsFor(CATALOGS.map((c) => c.key))]);
+  return { hero, rows: rows.map(railRow) };
+}
+
+export async function screenEvent({ name, arg, state, lang }) {
+  await null; // a throw before the first await cannot be caught by our caller
+
+  // The reserved first event: everything the screen draws is loaded here, once, and then the
+  // view is pure. A locked plugin loads nothing at all -- there is nothing to show.
+  if (name === "open") {
+    if (!estaActivado()) return { state: { hero: null, rows: [], wall: { error: "" } } };
+    return { state: { ...(await pantalla()), wall: { error: "" } } };
+  }
+
+  if (name === "betaContinue") {
+    if (estaActivado()) return { toast: "Ya está activado." };
+    // The field's own value, not a stored config: the code is typed here and spent here.
+    const codigo = (state && state.inputs && state.inputs.betaCode) || "";
+    const r = await validarCodigo(codigo);
+    if (!r.ok) return { state: { wall: { error: MOTIVOS[r.motivo] || WALL_ERROR } } };
+    // The flag was written by validarCodigo on the way out, so this answer can already load it.
+    return {
+      state: { ...(await pantalla()), wall: { error: "" } },
+      toast: lang === "en" ? "Beta activated." : "Beta activada.",
+    };
+  }
+
+  if (name === "heroPlay" || name === "heroInfo") {
+    const hero = (state && state.hero) || null;
+    if (!hero || !hero.ref) return null;
+    const kind = hero.kind === "series" ? "series" : "movie";
+    return {
+      go:
+        name === "heroPlay"
+          ? { type: "play", ref: hero.ref, kind }
+          : { type: "title", ref: hero.ref, kind },
+    };
+  }
+
+  return null;
 }
 
 
@@ -234,6 +377,22 @@ function valid(items) {
   return items.filter(Boolean);
 }
 
+// A rail draws a poster, a name and a line of metadata and nothing else, and the whole screen is
+// held in `state`, which Kino caps at 64 KB. The backdrop and the synopsis are what cost the most
+// bytes and what the rail never shows, so they are left behind here.
+function railItem(item) {
+  const out = { id: item.id, ref: item.ref, title: item.title, kind: item.kind };
+  if (item.ids) out.ids = item.ids;
+  if (item.poster) out.poster = item.poster;
+  if (item.year) out.year = item.year;
+  if (typeof item.rating === "number") out.rating = item.rating;
+  return out;
+}
+
+function railRow(row) {
+  return { ...row, items: (row.items || []).slice(0, SCREEN_ROW).map(railItem) };
+}
+
 export async function home() {
   await null; // a throw before the first await cannot be caught by our caller
   requireBeta();
@@ -278,7 +437,14 @@ async function heroBanner() {
     const items = valid(metas(await addon("/catalog/movie/lat-add_recent_movies.json", 15000)).map(toItem));
     const pick = items.find((i) => i.backdrop) || items.find((i) => i.poster);
     if (!pick) return blank;
-    return { title: pick.title, text: HERO_TEXT, image: pick.backdrop || pick.poster };
+    return {
+      title: pick.title,
+      text: HERO_TEXT,
+      image: pick.backdrop || pick.poster,
+      // The hero's two buttons go to the title's own page, so it needs to be able to name it.
+      ref: pick.ref,
+      kind: pick.kind,
+    };
   } catch (e) {
     // The banner is decoration: a dead hero costs the section nothing but its picture.
     kino.log("LAT-ADD hero failed", e.message);

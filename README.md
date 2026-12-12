@@ -1,8 +1,7 @@
 # LAT-ADD para Kino
 
-Catálogo latino con reproducción directa: películas, series, anime y K-Dramas. Trae la sección
-**Kinora** y su tema completo — fondo en degradado, héroe enmarcado, riel flotante y logotipo en
-píldora.
+Catálogo latino con reproducción directa: películas, series, anime y K-Dramas. Se abre en una
+**pantalla inmersiva** con el héroe grande y los rieles debajo.
 
 **Requiere código beta.** Sin él el plugin no muestra nada: solo el aviso y el campo para
 introducirlo.
@@ -21,14 +20,15 @@ La instalación tiene que ser **por la dirección del repositorio, sin `@main` n
 va sellado dentro del manifiesto y el sello solo abre en una instalación desde la rama por
 defaut; por una URL cruda Kino rechaza el plugin entero.
 
-Requisito: **Kino 0.9.87** o superior.
+Requisito: **Kino 0.9.94** o superior.
 
 ## Activar
 
 1. Pide el código al bot de Telegram: `/start` → Acceso beta → elige el plugin y espera la
    aprobación. Llega por mensaje directo.
-2. En Kino, **Ajustes ▸ LAT-ADD**, pega el código en *Código de beta*.
-3. Pulsa **Continuar**. Si el código es bueno, el plugin se desbloquea.
+2. Abre el plugin en Kino: lo primero que dibuja es el aviso **Plugin en beta**.
+3. Pega el código en el campo y pulsa **Continuar**. Si el código es bueno, el plugin se
+   desbloquea y ya muestra el catálogo.
 
 El campo acepta el código **con o sin guiones y en cualquier caja**.
 
@@ -52,8 +52,9 @@ Debe terminar en `✓ Kino would accept this plugin`. Para ver cada parte sin in
 ```powershell
 node sdk/run.mjs . theme                     # colores y contraste del tema
 node sdk/run.mjs . section                   # la sección Kinora: pestañas, héroe, filas
+node sdk/run.mjs . screen                    # la pantalla: el muro si no hay marca
 node sdk/run.mjs . home                      # debe responder "Beta bloqueada"
-node sdk/run.mjs . settingsStatus            # el texto del muro
 node sdk/run.mjs . resolve tt0903624
 node palette.mjs                             # las reglas de contraste del tema
+node _test-screen.mjs                        # la pantalla completa, 41 comprobaciones
 ```
