@@ -412,6 +412,79 @@ function expiryOf(url) {
   return Math.min(86400, Math.max(30, left));
 }
 
+// Several hosts serve the same /media path and they do not serve the same bytes.
+// node8.lat-add.com is bait: every title, every signature and every header comes back as the same
+// 0.17 GiB file -- a 3:33 YouTube rip -- instead of the movie, and it validates the signature
+// first (403 without a matching uid), so the link looks entirely legitimate. The real bytes are on
+// node1.lat-add.com, where the length matches the size the addon advertises in the stream title.
+// So the primary link is measured with a one-byte HEAD before Kino ever sees it, and one that
+// disagrees with its own advertised size is re-pointed at node1.
+const REAL_MEDIA_HOST = "node1.lat-add.com";
+const ADVERTISED_SIZE = /(\d+(?:\.\d+)?)\s*(GB|MB)\b/i;
+
+function advertisedGiB(title) {
+  const m = ADVERTISED_SIZE.exec(String(title || ""));
+  if (!m) return 0;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return /MB/i.test(m[2]) ? n / 1024 : n;
+}
+
+// The relay form repeats the old host as the first path segment and node1 will not serve it, so
+// the duplicate is dropped along with the host. Only nodeN hosts move: relay1 already works.
+function realMediaUrl(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  const m = /^node(\d+)\.lat-add\.com$/i.exec(u.hostname);
+  if (!m || Number(m[1]) === 1) return url;
+  const old = u.hostname;
+  u.hostname = REAL_MEDIA_HOST;
+  if (u.pathname.slice(1).toLowerCase().startsWith(old.toLowerCase() + "/")) {
+    u.pathname = u.pathname.slice(old.length + 1);
+  }
+  return u.toString();
+}
+
+// Content-Range carries the whole length in a one-byte answer, so the size costs a single byte of
+// traffic and never a frame of video. A server that ignores Range answers with Content-Length,
+// which is just as good here. A failed probe reads as 0 and leaves the link untouched.
+async function mediaBytes(url) {
+  try {
+    const r = await kino.fetch(url, {
+      method: "HEAD",
+      headers: { Range: "bytes=0-0", "User-Agent": UA },
+      timeoutMs: 8000,
+    });
+    const h = r.headers || {};
+    const total = /\/(\d+)\s*$/.exec(String(h["content-range"] || h["Content-Range"] || ""));
+    if (total) return Number(total[1]);
+    const len = Number(h["content-length"] ?? h["Content-Length"]);
+    return Number.isFinite(len) && len > 0 ? len : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// Only the primary is measured: it is the one that plays, and every extra HEAD is latency in front
+// of the person waiting. The swap is taken only when it lands closer to the promised size.
+async function honestUrl(url, stream) {
+  const want = advertisedGiB(stream && stream.title);
+  if (!want) return url;
+  const got = await mediaBytes(url);
+  if (!got) return url;
+  const wantBytes = want * 1024 ** 3;
+  if (Math.abs(got - wantBytes) / wantBytes <= 0.25) return url;
+  const swapped = realMediaUrl(url);
+  if (swapped === url) return url;
+  const got2 = await mediaBytes(swapped);
+  if (got2 && Math.abs(got2 - wantBytes) < Math.abs(got - wantBytes)) return swapped;
+  return url;
+}
+
 export async function resolve(ref) {
   await null;
   requireBeta();
@@ -433,14 +506,25 @@ export async function resolve(ref) {
     if (!/^https?:\/\//i.test(url) || url.length > 2048) continue;
     if (seen.has(url)) continue;
     seen.add(url);
-    copies.push({ url, label: copyLabel(s, copies.length), expiresInSeconds: expiryOf(url) });
+    copies.push({ url, stream: s, label: copyLabel(s, copies.length), expiresInSeconds: expiryOf(url) });
   }
   if (!copies.length) {
     throw kino.error("not_found", "no direct stream for " + target, {
       userMessage: "Esta fuente ya no tiene este título.",
     });
   }
-  const stream = { url: copies[0].url, label: copies[0].label, expiresInSeconds: copies[0].expiresInSeconds };
-  if (copies.length > 1) stream.alternatives = copies.slice(1, 9);
+  copies[0].url = await honestUrl(copies[0].url, copies[0].stream);
+  for (let i = 1; i < copies.length; i++) copies[i].url = realMediaUrl(copies[i].url);
+
+  // The host rewrite can collapse two copies onto one link, so the list is closed again.
+  const out = [];
+  const used = new Set();
+  for (const c of copies) {
+    if (used.has(c.url)) continue;
+    used.add(c.url);
+    out.push({ url: c.url, label: c.label, expiresInSeconds: c.expiresInSeconds });
+  }
+  const stream = { url: out[0].url, label: out[0].label, expiresInSeconds: out[0].expiresInSeconds };
+  if (out.length > 1) stream.alternatives = out.slice(1, 9);
   return stream;
 }
