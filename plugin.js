@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.5.0";
+const VERSION = "2.6.0";
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
 const BETA_KEY = "beta:activation";
 const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
@@ -781,15 +781,20 @@ export async function screenEvent(ev) {
   return { state: {} };
 }
 
-// The addon's base address. The token is the account: every stream is signed for it, and it is
-// what makes a link personal, so it ships sealed in the manifest rather than as a setting.
-//
-// The marker may only be substituted inside a URL's path or query -- never in the scheme, host,
-// userinfo, port or fragment -- so the host stays literal here and only the token is sealed.
-// The token is alphanumeric, so the path substitution is a byte-for-byte copy.
+/**
+ * The addon's base address. The token is the account: every stream is signed for it, and that
+ * signature is where the connection limit lives, which is why the link service can hold more than
+ * one of them.
+ * `cuenta` is one of those other accounts -- already a full <host>/<token>, no marker to seal.
+ *
+ * The marker may only be substituted inside a URL's path or query -- never in the scheme, host,
+ * userinfo, port or fragment -- so the host stays literal here and only the token is sealed.
+ * The token is alphanumeric, so the path substitution is a byte-for-byte copy.
+ */
 const HOST = "https://lat-add.lzid.me";
 
-function addonBase() {
+function addonBase(cuenta) {
+  if (cuenta) return String(cuenta).replace(/\/+$/, "");
   return HOST + "/" + kino.secret("addonToken");
 }
 
@@ -799,8 +804,8 @@ function addonBase() {
 // alone (it only injects its own when the plugin sends none).
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-async function addon(path, timeoutMs) {
-  const url = addonBase() + path;
+async function addon(path, timeoutMs, cuenta) {
+  const url = addonBase(cuenta) + path;
   const r = await kino.fetch(url, {
     headers: { Accept: "application/json", "User-Agent": UA },
     timeoutMs: timeoutMs || 12000,
@@ -1186,6 +1191,25 @@ async function pedirEnlaces(ref, enlaces, bytes) {
  * The service names its refusals in short words; a log line has to say what a person can act on.
  * Anything unrecognised is passed through untouched rather than hidden behind a generic label.
  */
+/**
+ * The other addon accounts the link service holds, in the order they should be asked, for this
+ * title. Empty when nothing else is configured or when the service is out of reach -- either way
+ * the plugin keeps going with what it already holds.
+ */
+async function cuentasAlternas(ref) {
+  try {
+    const r = await kino.fetch(PUERTA + "/v1/accesos?t=" + encodeURIComponent(kino.secret("proxyToken")) + "&k=" + encodeURIComponent(String(ref || "").slice(0, 64)), {
+      timeoutMs: 6000,
+    });
+    if (!r.ok) return [];
+    const data = r.json();
+    const lista = data && Array.isArray(data.accesos) ? data.accesos : [];
+    return lista.filter((x) => typeof x === "string" && /^https:\/\//i.test(x) && x.length <= 300).slice(0, 3);
+  } catch {
+    return [];
+  }
+}
+
 const MOTIVOS_CANAL = {
   bueno: "bueno",
   incompleto: "el servidor aún no tiene el archivo entero",
@@ -1227,59 +1251,108 @@ export async function resolve(ref) {
   const path = episode
     ? "/stream/series/" + episode[1] + ":" + Number(episode[2]) + ":" + Number(episode[3]) + ".json"
     : "/stream/movie/" + movie[0] + ".json";
-  const data = await addon(path, 18000);
-  const streams = Array.isArray(data && data.streams) ? data.streams : [];
-  const entradas = [];
-  const seen = new Set();
-  for (const s of streams) {
-    // Only direct http(s) links play here: Kino has no torrent client and no streaming server,
-    // so infoHash, nzbUrl, externalUrl and friends are dropped rather than offered and failed.
-    const url = String((s && s.url) || "");
-    if (!/^https?:\/\//i.test(url) || url.length > 2048) continue;
-    if (seen.has(url)) continue;
-    seen.add(url);
-    entradas.push({ url, stream: s });
-  }
-  if (!entradas.length) {
-    throw kino.error("not_found", "no direct stream for " + target, {
-      userMessage: "Esta fuente ya no tiene este título.",
-    });
-  }
-  // The addon puts its donation-locked copy at the top of the list, and that one does not play;
-  // the copy that does plays first here. Everything else keeps the addon's own order.
-  entradas.sort((a, b) => bloqueado(a.stream) - bloqueado(b.stream));
-  const copies = entradas.map((e, i) => ({
-    url: e.url,
-    stream: e.stream,
-    label: copyLabel(e.stream, i),
-    expiresInSeconds: expiryOf(e.url),
-  }));
+  // One account's worth of playable copies, or a throw when that account has nothing for this
+  // title. The account the plugin was installed with is asked first; the other accounts the link
+  // service holds are asked only when this one has run out of connections.
+  async function copiasDe(cuenta) {
+    const data = await addon(path, 18000, cuenta);
+    const streams = Array.isArray(data && data.streams) ? data.streams : [];
+    const entradas = [];
+    const seen = new Set();
+    for (const s of streams) {
+      // Only direct http(s) links play here: Kino has no torrent client and no streaming server,
+      // so infoHash, nzbUrl, externalUrl and friends are dropped rather than offered and failed.
+      const url = String((s && s.url) || "");
+      if (!/^https?:\/\//i.test(url) || url.length > 2048) continue;
+      if (seen.has(url)) continue;
+      seen.add(url);
+      entradas.push({ url, stream: s });
+    }
+    if (!entradas.length) {
+      throw kino.error("not_found", "no direct stream for " + target, {
+        userMessage: "Esta fuente ya no tiene este título.",
+      });
+    }
+    // The addon puts its donation-locked copy at the top of the list, and that one does not play;
+    // the copy that does plays first here. Everything else keeps the addon's own order.
+    entradas.sort((a, b) => bloqueado(a.stream) - bloqueado(b.stream));
+    const copies = entradas.map((e, i) => ({
+      url: e.url,
+      stream: e.stream,
+      label: copyLabel(e.stream, i),
+      expiresInSeconds: expiryOf(e.url),
+    }));
 
-  copies[0].url = await honestUrl(copies[0].url, copies[0].stream);
-  // The addon's own address for that copy, kept before any rewrite: it is what the Stremio addon
-  // hands its player, and it stays on the list as the last thing to try.
-  const crudo = entradas[0].url;
-  for (let i = 1; i < copies.length; i++) {
-    if (!esRutaAlterna(copies[i].url)) copies[i].url = realMediaUrl(copies[i].url);
+    copies[0].url = await honestUrl(copies[0].url, copies[0].stream);
+    // The addon's own address for that copy, kept before any rewrite: it is what the Stremio addon
+    // hands its player, and it stays on the list as the last thing to try.
+    const crudo = entradas[0].url;
+    for (let i = 1; i < copies.length; i++) {
+      if (!esRutaAlterna(copies[i].url)) copies[i].url = realMediaUrl(copies[i].url);
+    }
+
+    // The host rewrite can collapse two copies onto one link, so the list is closed again.
+    const out = [];
+    const used = new Set();
+    for (const c of copies) {
+      if (used.has(c.url)) continue;
+      used.add(c.url);
+      out.push({
+        url: c.url,
+        want: Math.round(advertisedGiB(c.stream && c.stream.title) * 1024 ** 3),
+        label: c.label,
+        expiresInSeconds: c.expiresInSeconds,
+      });
+    }
+    return { out, crudo };
   }
 
-  // The host rewrite can collapse two copies onto one link, so the list is closed again.
-  const out = [];
-  const used = new Set();
-  for (const c of copies) {
-    if (used.has(c.url)) continue;
-    used.add(c.url);
-    out.push({
-      url: c.url,
-      want: Math.round(advertisedGiB(c.stream && c.stream.title) * 1024 ** 3),
-      label: c.label,
-      expiresInSeconds: c.expiresInSeconds,
-    });
+  let elegido = null;
+  let ultimo = null;
+  try {
+    elegido = await copiasDe(null);
+  } catch (e) {
+    ultimo = e;
   }
+  if (!elegido) {
+    for (const cuenta of await cuentasAlternas(target)) {
+      try {
+        elegido = await copiasDe(cuenta);
+        break;
+      } catch (e) {
+        ultimo = e;
+      }
+    }
+  }
+  if (!elegido) throw ultimo;
+
+  let out = elegido.out;
+  let crudo = elegido.crudo;
 
   // One call swaps the sealed marker for addresses on the link service; a copy it does not
   // answer for keeps its own link, so a fault there costs that copy and not the title.
-  const direcciones = await pedirEnlaces(target, out.map((o) => o.url), out[0].want);
+  let direcciones = await pedirEnlaces(target, out.map((o) => o.url), out[0].want);
+
+  // The account's links came back throttled: it has spent its connections. The link service's
+  // other accounts are asked for the same title and the first one that is not throttled takes
+  // over -- a new address signs fresh links, and that signature is where the quota lives.
+  if (direcciones && /^estado:429/.test(String(direcciones.motivo || ""))) {
+    for (const cuenta of await cuentasAlternas(target)) {
+      let otra;
+      try {
+        otra = await copiasDe(cuenta);
+      } catch {
+        continue;
+      }
+      const d2 = await pedirEnlaces(target, otra.out.map((o) => o.url), otra.out[0].want);
+      if (d2 && /^estado:429/.test(String(d2.motivo || ""))) continue;
+      out = otra.out;
+      crudo = otra.crudo;
+      direcciones = d2;
+      break;
+    }
+  }
+
   if (direcciones) {
     for (let i = 0; i < out.length && i < direcciones.length; i++) out[i].url = direcciones[i];
   }
