@@ -64,13 +64,18 @@ function png(w, h, px) {
   ]);
 }
 
-// --- el scrim: 4 x 256, transparente arriba y fondo del tema abajo -----------
+// --- el scrim: 2048 x 128, transparente arriba y fondo del tema abajo --------
+//
+// El ancho no es decorativo: con `fit: "cover"` la imagen se recorta por el lado que le sobra,
+// y sólo se ve de arriba a abajo si su relación ancho/alto es mayor que la del hueco. El hueco
+// es pantalla x 320, y una TV llega a 12:1 -- a 4 x 256 (0.02:1) cover recortaba el alto y lo
+// que quedaba era la fila del medio: una lavada plana de un 31 %, sin fundido y sin pie.
 
 const FONDO = [11, 13, 26]; // #0B0D1A, theme.background: el último píxel tiene que ser la página
 
 function scrim() {
-  const w = 4;
-  const h = 256;
+  const w = 2048;
+  const h = 128;
   const px = Buffer.alloc(w * h * 4);
   for (let y = 0; y < h; y++) {
     const t = y / (h - 1);

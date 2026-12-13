@@ -2,6 +2,7 @@
 // estructura de Kinora (píldora, pestañas, hero en capas), los tres dispositivos y que el
 // state cabe en los 64 KB.
 import { readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
 
 const STORAGE = '.kino-storage.json';
 const SECRETS = JSON.parse(readFileSync('.kino-secrets.json', 'utf8'));
@@ -246,6 +247,44 @@ walk(cine, (n) => { if (String(n.key || '').indexOf('lat_slide_') === 0 && n.typ
 chk('phone: hasta 5 diapositivas', slides.length >= 1 && slides.length <= 5, `n=${slides.length}`);
 chk('phone: cada diapositiva mide 480', slides.every((s) => s.h === 480), `h=${slides.map((s) => s.h).join(',')}`);
 chk('phone: la diapositiva lleva scrim', slides.every((s) => JSON.stringify(s).includes('lat_scrim_')));
+// El scrim sólo funciona si `cover` no lo recorta: con un hueco de pantalla x 320 la imagen se
+// ve entera de arriba a abajo sólo si es más ancha que el hueco. Una TV llega a 12:1; a 4x256
+// (0.02:1) cover se comía el alto y lo que quedaba era una lavada plana de un 31 % sin fundido
+// ni pie en #0B0D1A. El hueco mínimo que aguanta es 12:1, así que se pide 16:1 con margen.
+(() => {
+  let nodo = null;
+  walk(cine, (n) => { if (!nodo && String(n.key || '').indexOf('lat_scrim_') === 0) nodo = n; });
+  chk('phone: el scrim existe como nodo', !!nodo, '');
+  if (!nodo) return;
+  const ihdr = (u) => {
+    const b = Buffer.from(String(u).slice(String(u).indexOf(',') + 1), 'base64');
+    return { w: b.readUInt32BE(16), h: b.readUInt32BE(20), tipo: b.subarray(12, 16).toString('ascii') };
+  };
+  const g = ihdr(nodo.url);
+  chk('scrim: es un PNG con alfa', g.tipo === 'IHDR', g.tipo);
+  chk('scrim: el hueco es 320 de alto', nodo.h === 320 && nodo.positioned?.height === 320, `h=${nodo.h} pos=${nodo.positioned?.height}`);
+  chk('scrim: mide al menos 12:1, que es lo que una TV pide', g.w / g.h >= 12, `${g.w}x${g.h} = ${(g.w / g.h).toFixed(1)}:1`);
+  chk('scrim: cabe en los 200000 caracteres que Kino deja', String(nodo.url).length <= 200000, `${String(nodo.url).length}`);
+  chk('scrim: el pie es #0B0D1A a opacidad total', (() => {
+    const b = Buffer.from(String(nodo.url).slice(String(nodo.url).indexOf(',') + 1), 'base64');
+    const w = b.readUInt32BE(16), h = b.readUInt32BE(20);
+    // colorType 6 = RGBA y el generador escribe filtro None, así que las filas van de corrido y
+    // el último píxel son los cuatro últimos bytes del IDAT.
+    let off = 8;
+    let idat = null;
+    while (off < b.length) {
+      const len = b.readUInt32BE(off);
+      const tipo = b.subarray(off + 4, off + 8).toString('ascii');
+      if (tipo === 'IDAT') idat = b.subarray(off + 8, off + 8 + len);
+      if (tipo === 'IEND') break;
+      off += 12 + len;
+    }
+    if (!idat) return false;
+    const raw = inflateSync(idat);
+    const px = Buffer.from([11, 13, 26, 255]); // #0B0D1A opaco
+    return Buffer.compare(raw.subarray(raw.length - 4), px) === 0 && w * h > 0 && h >= 128;
+  })(), `alto=${nodo.h}`);
+})();
 chk('phone: la diapositiva lleva imagen', slides.every((s) => JSON.stringify(s).includes('lat_slide_img_')));
 chk('phone: con Reproducir y Ficha', JSON.stringify(cine).includes('Reproducir') && JSON.stringify(cine).includes('Ficha'));
 chk('phone: sin el muro', !JSON.stringify(cine).includes('Plugin en beta'));
