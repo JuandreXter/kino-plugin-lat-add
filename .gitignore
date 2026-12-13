@@ -4,6 +4,9 @@
 .kino-shared.json
 .kino-secrets.json
 
+# The author key. It signs every update; in git it would sign them for anyone who reads the repo.
+*.pem
+
 # The keepalive's own credentials and its run history.
 activity/config.json
 activity/state.json

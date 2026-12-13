@@ -59,5 +59,9 @@
     "betaApiKey": "kino-sealed:v1:SvFcvBEGAxkl4cZNTErqykxdTYNvPPIGTT4NczGMwjRXixgt5IsP9leO2SEVx9TDGT49LGZDqONACL2tpbJJuHnhFiUWrMZDmms",
     "proxyToken": "kino-sealed:v1:bMxVYHsTtzN56WWTEQ87QN7WhdusgFA4ez8FVY6fLSIWQPiyWJ9z232DXrqmE54KIxLe-2C3HoM33SfeCiqE-pai7QhQ1p_giEFTe6UVMNBiLWi_zqhwgmgEPcpaGyjT2LBzYtiUWQ",
     "statusToken": "kino-sealed:v1:5UXJCC9efBWc37xlwJRL4NpONyTpiHE9Oks9DJYXql6v7K-oJA9f37Cnbx95ld_BwcwhVRdt9opJr6iA-kDgFslSWrX-CLsHHNLNpuXtDhQ3c38BnOEMWbeCAGFfGRuzzZ7grrxmApbXDdVgXBYR"
+  },
+  "signature": {
+    "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
+    "value": "ca327ef7bf4bfb7ef589db301f4aaaab1d67273b5a68a241b8bb512b4349d70dc201898df9da03e8121847fc41f7dccd00641202eeca08ebd811b7b5786da004"
   }
 }
