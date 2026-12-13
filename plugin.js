@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.4.3";
+const VERSION = "2.4.4";
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
 const BETA_KEY = "beta:activation";
 const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
@@ -1140,7 +1140,7 @@ async function pedirEnlaces(ref, enlaces, bytes) {
 
   const t0 = Date.now();
   try {
-    const r = await kino.fetch(PUERTA + "/v1/link?" + q.join("&"), { timeoutMs: 10000 });
+    const r = await kino.fetch(PUERTA + "/v1/link?" + q.join("&"), { timeoutMs: 15000 });
     const ms = Date.now() - t0;
     if (!r.ok) {
       kino.log("LAT-ADD canal: http " + r.status + " ms=" + ms);
@@ -1152,10 +1152,10 @@ async function pedirEnlaces(ref, enlaces, bytes) {
       kino.log("LAT-ADD canal: sin direcciones ms=" + ms);
       return null;
     }
-    const confirmado = data.verificado === true;
     kino.log(
       "LAT-ADD canal: " +
-        (confirmado ? "listo" : "sin confirmar (" + (data.motivo || "?") + ")") +
+        (data.verificado === true ? "listo" : "descartado (" + motivoCorto(data.motivo) + ")") +
+        medirTexto(data) +
         " copias=" +
         urls.length +
         " ms=" +
@@ -1166,6 +1166,40 @@ async function pedirEnlaces(ref, enlaces, bytes) {
     kino.log("LAT-ADD canal: " + ((e && (e.code || e.message)) || e) + " ms=" + (Date.now() - t0));
     return null;
   }
+}
+
+/**
+ * The service names its refusals in short words; a log line has to say what a person can act on.
+ * Anything unrecognised is passed through untouched rather than hidden behind a generic label.
+ */
+const MOTIVOS_CANAL = {
+  bueno: "bueno",
+  incompleto: "el servidor aún no tiene el archivo entero",
+  corto: "dura menos de lo que dura una película",
+  tamano: "el peso no coincide con lo anunciado",
+  pequeno: "demasiado pequeño",
+  sin_tamano: "sin peso declarado",
+  tipo: "no es un archivo de vídeo",
+  contenido: "no es un archivo de vídeo",
+  red: "sin respuesta de la red",
+  lenta: "sin respuesta a tiempo",
+  destino: "destino no permitido",
+  sin_medir: "sin medir",
+};
+
+function motivoCorto(m) {
+  const s = String(m || "?");
+  if (MOTIVOS_CANAL[s]) return MOTIVOS_CANAL[s];
+  if (s.indexOf("estado:") === 0) return "respuesta " + s.slice(6);
+  return s;
+}
+
+/** Size and length when the service measured them: 6.8 announced against 3.18 on disk, 131 min. */
+function medirTexto(data) {
+  const partes = [];
+  if (Number.isFinite(data.gb)) partes.push(" gb=" + data.gb);
+  if (Number.isFinite(data.min)) partes.push(" min=" + data.min);
+  return partes.join("");
 }
 
 export async function resolve(ref) {
@@ -1221,11 +1255,13 @@ export async function resolve(ref) {
     for (let i = 0; i < out.length && i < direcciones.length; i++) out[i].url = direcciones[i];
   }
 
+  const anuncio0 = copies.length ? advertisedGiB(copies[0].stream) : 0;
   const stream = { url: out[0].url, label: out[0].label, expiresInSeconds: out[0].expiresInSeconds };
   if (out.length > 1) stream.alternatives = out.slice(1, 9);
   kino.log(
     "LAT-ADD resolve " +
       target +
+      (anuncio0 > 0 ? " anuncio=" + anuncio0 + "GB" : "") +
       " copias=" +
       out.length +
       " canal=" +
