@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.4.2";
+const VERSION = "2.4.3";
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
 const BETA_KEY = "beta:activation";
 const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
@@ -1152,11 +1152,12 @@ async function pedirEnlaces(ref, enlaces, bytes) {
       kino.log("LAT-ADD canal: sin direcciones ms=" + ms);
       return null;
     }
+    const confirmado = data.verificado === true;
     kino.log(
-      "LAT-ADD canal: listo copias=" +
+      "LAT-ADD canal: " +
+        (confirmado ? "listo" : "sin confirmar (" + (data.motivo || "?") + ")") +
+        " copias=" +
         urls.length +
-        " verificado=" +
-        (data.verificado === true ? "si" : "no") +
         " ms=" +
         ms,
     );
