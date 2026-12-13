@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.6.1";
+const VERSION = "2.6.2";
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
 const BETA_KEY = "beta:activation";
 const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
@@ -1306,7 +1306,9 @@ export async function resolve(ref) {
         expiresInSeconds: c.expiresInSeconds,
       });
     }
-    return { out, crudo };
+    // The size the addon advertises for the copy that goes out first: the log line says it, so it
+    // travels back with the list instead of being looked up from a variable that lived outside.
+    return { out, crudo, anuncio: entradas[0].stream ? advertisedGiB(entradas[0].stream.title) : 0 };
   }
 
   let elegido = null;
@@ -1330,6 +1332,7 @@ export async function resolve(ref) {
 
   let out = elegido.out;
   let crudo = elegido.crudo;
+  let anuncio0 = elegido.anuncio;
 
   // One call swaps the sealed marker for addresses on the link service; a copy it does not
   // answer for keeps its own link, so a fault there costs that copy and not the title.
@@ -1352,6 +1355,7 @@ export async function resolve(ref) {
       kino.log("LAT-ADD canal: cuenta alterna copias=" + d2.urls.length);
       out = otra.out;
       crudo = otra.crudo;
+      anuncio0 = otra.anuncio;
       dir = d2;
       break;
     }
@@ -1373,7 +1377,6 @@ export async function resolve(ref) {
     });
   }
 
-  const anuncio0 = copies.length ? advertisedGiB(copies[0].stream) : 0;
   const stream = { url: out[0].url, label: out[0].label, expiresInSeconds: out[0].expiresInSeconds };
   if (out.length > 1) stream.alternatives = out.slice(1, 9);
   kino.log(
