@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.4.4";
+const VERSION = "2.5.0";
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
 const BETA_KEY = "beta:activation";
 const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
@@ -1111,6 +1111,20 @@ async function honestUrl(url, stream) {
 const PUERTA = "https://lat-add.juandrexter.workers.dev";
 const CANAL_MAX = 4;
 
+// The addon lists its donation-locked copy first, and that is the one that does not play.
+const bloqueado = (s) => (s && s.behaviorHints && s.behaviorHints.notWebReady === true ? 1 : 0);
+
+// "node8.lat-add.com/node8.lat-add.com/media/..." -- the addon's own alternate route, offered with
+// the note "úsala si el directo se traba". It exists only on that host, so it stays where it is.
+function esRutaAlterna(url) {
+  try {
+    const u = new URL(url);
+    return u.pathname.slice(1).toLowerCase().startsWith(u.hostname.toLowerCase() + "/");
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ask the link service for the addresses it will serve, and hand those to the player.
  *
@@ -1215,7 +1229,7 @@ export async function resolve(ref) {
     : "/stream/movie/" + movie[0] + ".json";
   const data = await addon(path, 18000);
   const streams = Array.isArray(data && data.streams) ? data.streams : [];
-  const copies = [];
+  const entradas = [];
   const seen = new Set();
   for (const s of streams) {
     // Only direct http(s) links play here: Kino has no torrent client and no streaming server,
@@ -1224,15 +1238,30 @@ export async function resolve(ref) {
     if (!/^https?:\/\//i.test(url) || url.length > 2048) continue;
     if (seen.has(url)) continue;
     seen.add(url);
-    copies.push({ url, stream: s, label: copyLabel(s, copies.length), expiresInSeconds: expiryOf(url) });
+    entradas.push({ url, stream: s });
   }
-  if (!copies.length) {
+  if (!entradas.length) {
     throw kino.error("not_found", "no direct stream for " + target, {
       userMessage: "Esta fuente ya no tiene este título.",
     });
   }
+  // The addon puts its donation-locked copy at the top of the list, and that one does not play;
+  // the copy that does plays first here. Everything else keeps the addon's own order.
+  entradas.sort((a, b) => bloqueado(a.stream) - bloqueado(b.stream));
+  const copies = entradas.map((e, i) => ({
+    url: e.url,
+    stream: e.stream,
+    label: copyLabel(e.stream, i),
+    expiresInSeconds: expiryOf(e.url),
+  }));
+
   copies[0].url = await honestUrl(copies[0].url, copies[0].stream);
-  for (let i = 1; i < copies.length; i++) copies[i].url = realMediaUrl(copies[i].url);
+  // The addon's own address for that copy, kept before any rewrite: it is what the Stremio addon
+  // hands its player, and it stays on the list as the last thing to try.
+  const crudo = entradas[0].url;
+  for (let i = 1; i < copies.length; i++) {
+    if (!esRutaAlterna(copies[i].url)) copies[i].url = realMediaUrl(copies[i].url);
+  }
 
   // The host rewrite can collapse two copies onto one link, so the list is closed again.
   const out = [];
@@ -1253,6 +1282,17 @@ export async function resolve(ref) {
   const direcciones = await pedirEnlaces(target, out.map((o) => o.url), out[0].want);
   if (direcciones) {
     for (let i = 0; i < out.length && i < direcciones.length; i++) out[i].url = direcciones[i];
+  }
+
+  // The address the Stremio addon itself hands over, untouched, as the last copy: whatever the
+  // link service decided, the player ends up with the link that plays there.
+  if (crudo && !out.some((o) => o.url === crudo)) {
+    out.push({
+      url: crudo,
+      want: out[0].want,
+      label: "Enlace original",
+      expiresInSeconds: expiryOf(crudo),
+    });
   }
 
   const anuncio0 = copies.length ? advertisedGiB(copies[0].stream) : 0;
