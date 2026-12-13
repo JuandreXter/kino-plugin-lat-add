@@ -17,6 +17,8 @@ writeFileSync(COPIA, fuente.replace(/^export /gm, "") + "\nexport { resolve };\n
 // --- lo que el alojamiento pone ---------------------------------------------------------------
 const registros = [];
 const llamadas = [];
+// Cada cuerpo que llega al status worker, para comprobar que trae los campos la página dibuja.
+const reportes = [];
 
 // Configurable por caso: qué contesta el addon y qué contesta el servicio de enlaces.
 const guion = {
@@ -35,13 +37,26 @@ globalThis.kino = {
   log: (...a) => registros.push(a.join(" ")),
   error: (code, msg) => Object.assign(new Error(msg), { code }),
   secret: (n) => "sello-" + n,
+  // Lo que Kino real trae y el reporte de estado manda: idioma, versión de Kino y aparato.
+  lang: "es-CO",
+  appVersion: "0.9.96",
+  device: "phone",
   storage: {
     get: () => JSON.stringify({ activado: true, plugin_id: "lat-add" }),
     set: () => {},
   },
-  fetch: async (url) => {
+  fetch: async (url, opts) => {
     const u = new URL(url);
     llamadas.push(u.host + u.pathname + u.search);
+    if (u.host === "status.juandrexter.workers.dev") {
+      // El cuerpo del reporte: el worker lo guarda tal cual, así que lo que no venga aquí es un
+      // guion que la página de estado va a pintar como "-".
+      if (opts && typeof opts.body === "string") {
+        try { reportes.push(JSON.parse(opts.body)); } catch { /* un cuerpo ilegible no es un reporte */ }
+      }
+      if (guion.statusRoto) throw new Error("status caído");
+      return { status: 200, ok: true, json: () => ({ ok: true }) };
+    }
     if (u.host === "lat-add.lzid.me") {
       // La cuenta es el segmento del medio: /<token>/stream/movie/<id>.json
       const cuenta = u.pathname.split("/")[1] || "";
@@ -125,11 +140,38 @@ guion.link = null;
 res = await lanza(() => mod.resolve("tt32606305"));
 ok(!res.e, "sin servicio las copias siguen ahí" + (res.e ? " (" + res.e.message + ")" : ""));
 
+// Llegar no basta: el reporte tiene que traer lo que la página de estado dibuja. Un campo que no
+// viene se pinta como "-", que es exactamente el defecto que había antes de mandarlos. Se toma el
+// último reporte de un resolve que salió bien -- el de abajo, que falla, no trae copias.
+ok(reportes.length > 0, "el reporte llegó con cuerpo", `n=${reportes.length}`);
+const rep = reportes.filter((x) => x.ok === true).pop();
+ok(!!rep, "hubo un reporte de resolve exitoso");
+if (rep) {
+  ok(rep.ok === true, "el reporte dice ok");
+  ok(rep.ref === "tt32606305", "el reporte lleva el ref", rep.ref);
+  ok(rep.lang === "es-CO", "el reporte lleva el idioma", rep.lang);
+  ok(typeof rep.streams === "number" && rep.streams > 0, "el reporte lleva las copias", rep.streams);
+  ok(typeof rep.ms === "number" && rep.ms >= 0, "el reporte lleva los ms", rep.ms);
+  ok(rep.version === "2.8.0", "el reporte lleva la versión del plugin", rep.version);
+  ok(rep.app === "0.9.96", "el reporte lleva la versión de Kino", rep.app);
+  ok(rep.device === "phone", "el reporte lleva el aparato", rep.device);
+  // El worker guarda `logs` como arreglo y descarta una cadena: un join("\n") no se vería nunca.
+  ok(Array.isArray(rep.logs) && rep.logs.length > 0, "el reporte lleva los logs como arreglo", JSON.stringify(rep.logs)?.slice(0, 140));
+  ok(Array.isArray(rep.logs) && rep.logs.some((l) => String(l).includes("resolve")), "los logs traen la línea del resolve");
+  ok(Array.isArray(rep.logs) && rep.logs.every((l) => String(l).length <= 300), "cada log cabe en los 300 caracteres del worker");
+}
+
 // --- 5. el addon no tiene nada para este título --------------------------------------------------
 guion.streams = [];
 guion.cuentas = [];
 res = await lanza(() => mod.resolve("tt32606305"));
 ok(res.e && res.e.code === "not_found", "sin copias lanza el error que el jugador entiende");
+
+// El reporte de un resolve que falló lleva ok:false y un motivo normalizado, nunca uno libre.
+const repFallo = reportes[reportes.length - 1];
+ok(repFallo && repFallo.ok === false, "el fallo también se reporta", JSON.stringify(repFallo));
+ok(repFallo && repFallo.reason === "no_sources", "el fallo trae su motivo normalizado", repFallo && repFallo.reason);
+ok(repFallo && repFallo.ref === "tt32606305", "el fallo también lleva el ref", repFallo && repFallo.ref);
 
 // --- 6. el cliente, el límite del día y el reporte de estado ------------------------------------
 ok(llamadas.some((h) => h.includes("/v1/registro")), "el id de cliente se pidió al servidor");

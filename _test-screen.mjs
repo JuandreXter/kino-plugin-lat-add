@@ -3,6 +3,7 @@
 // state cabe en los 64 KB.
 import { readFileSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
+const { checkScreenTree } = await import('./sdk/screen.mjs');
 
 const STORAGE = '.kino-storage.json';
 const SECRETS = JSON.parse(readFileSync('.kino-secrets.json', 'utf8'));
@@ -26,8 +27,11 @@ globalThis.kino = {
   log: () => {},
   error(code, message, options) { return Object.assign(new Error(message), { code, ...(options || {}) }); },
   storage: {
+    // The real kino.storage converts every value to text (docs/kino-api.md: "values are converted
+    // to strings"). Mirroring that here is what catches a plugin storing an object and reading it
+    // back as "[object Object]" -- a bug that stays invisible while the mock keeps objects whole.
     get: (k) => (k in leer() ? leer()[k] : undefined),
-    set: (k, v) => { const s = leer(); s[k] = v; escribir(s); },
+    set: (k, v) => { const s = leer(); s[k] = String(v); escribir(s); },
     remove: (k) => { const s = leer(); delete s[k]; escribir(s); },
   },
   rank: { sortBySimilarity: (list) => list },
@@ -57,7 +61,9 @@ globalThis.kino = {
       let link = '';
       try { link = new URL(String(url)).searchParams.get('link') || ''; } catch { /* no link */ }
       const valido = link.indexOf('link-bueno') >= 0;
-      return responde(valido ? 200 : 400, valido ? { ok: true, links: 1 } : { ok: false, error: 'link' });
+      // Como el worker: un link que desbloquea 4K lo dice en la respuesta, y solo ese.
+      const cuatrok = valido && link.indexOf('4k') >= 0;
+      return responde(valido ? 200 : 400, valido ? { ok: true, links: 1, cuatrok } : { ok: false, error: 'link' });
     }
     const r = await fetch(url, { method: (opts && opts.method) || 'GET', headers: (opts && opts.headers) || {}, redirect: 'follow' });
     const headers = {};
@@ -310,6 +316,25 @@ chk(
 );
 chk('gracias: Continuar', JSON.stringify(vistaGracias).includes('Continuar'));
 
+// Un link con 4K → la pantalla de agradecimiento grande, con su copia exacta.
+const stGracias4k = (
+  await plugin.screenEvent({ name: 'contribGuardar', value: { contribLink: 'https://lat-add.lzid.me/link-bueno-prueba-4k' }, state: stReintento, lang: 'es' })
+).state;
+chk('link 4K → gracias4k', stGracias4k.pared === 'gracias4k', stGracias4k.pared);
+const vistaGracias4k = await plugin.screen({ state: stGracias4k, ...phone });
+chk('gracias4k: título exacto', JSON.stringify(vistaGracias4k).includes('MUCHAAS GRACIAAS!'));
+chk(
+  'gracias4k: texto exacto',
+  JSON.stringify(vistaGracias4k).includes(
+    'Has donado un link 4K! GRACIAS POR TU CONTRIBUCIÓN! Ayudarás mucho a la comunidad, y tendrás acceso ilimitado!',
+  ),
+);
+chk('gracias4k: Continuar', JSON.stringify(vistaGracias4k).includes('Continuar'));
+chk('gracias4k: no dice las gracias normales', !JSON.stringify(vistaGracias4k).includes('Con esta contribución ayudarás al desarrollo'));
+const errGracias4k = checkScreenTree(JSON.parse(JSON.stringify(vistaGracias4k)), 'es', undefined, { settings: false, apiVersion: 35 });
+const listaG4k = Array.isArray(errGracias4k) ? errGracias4k : errGracias4k?.errors || errGracias4k?.issues || [];
+chk('gracias4k: checkScreenTree sin errores', !listaG4k || listaG4k.length === 0, JSON.stringify(errGracias4k)?.slice(0, 400));
+
 // Cancelar → uso normal, con sus dos botones.
 const stLimite = (await plugin.screenEvent({ name: 'contribCancelar', state: st, lang: 'es' })).state;
 chk('contribución: Cancelar pasa a uso normal', stLimite.pared === 'limite');
@@ -325,7 +350,7 @@ chk('uso normal: Contribuir y Continuar', JSON.stringify(vistaLimite).includes('
 
 // Continuar despide la muro para siempre: marca la vista y devuelve el catálogo.
 const tras = await plugin.screenEvent({ name: 'contribContinuar', state: st, lang: 'es', ...phone });
-chk('contribución: Continuar deja la marca', leer()['lat:contrib']?.v === 1, JSON.stringify(leer()['lat:contrib']));
+chk('contribución: Continuar deja la marca', leer()['lat:contrib'] === '1', JSON.stringify(leer()['lat:contrib']));
 chk('contribución: Continuar devuelve el catálogo', Array.isArray(tras.state.rows) && tras.state.rows.length > 0 && !tras.state.pared, `filas=${tras.state.rows?.length}`);
 const trasVista = await plugin.screen({ state: tras.state, ...phone });
 chk('contribución: ya no vuelve a aparecer', !JSON.stringify(trasVista).includes('Primero que todo...'));

@@ -55,7 +55,45 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.7.0";
+const VERSION = "2.8.0";
+
+// Every line this plugin logs is kept here as well, so a status report can carry the ones that
+// belong to its own resolve instead of sending only a number. Bounded in both directions -- line
+// count and line length -- because the worker stores them and the resolve budget pays for the
+// request that carries them. The line still reaches Kino either way.
+const TRAZAS_MAX = 100;
+const TRAZA_MAX = 300;
+const trazas = [];
+
+function traza(...args) {
+  try {
+    const linea = args
+      .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
+      .join(" ")
+      .slice(0, TRAZA_MAX);
+    if (linea) {
+      trazas.push(linea);
+      if (trazas.length > TRAZAS_MAX) trazas.splice(0, trazas.length - TRAZAS_MAX);
+    }
+  } catch {
+    // a line that cannot be kept must still reach Kino
+  }
+  try {
+    kino.log(...args);
+  } catch {}
+}
+
+// What the resolve that just ran produced, for the status report: how many copies came back, the
+// quality the addon claims for the first one, and which path actually answered. Kept beside the
+// run rather than returned, because resolve() hands Kino a stream list and nothing else. Cleared
+// at the start of every resolve, so a report never describes the run before it.
+let detalle = { copias: 0, calidad: "", reintento: "" };
+
+function detalleDe(out) {
+  const lista = Array.isArray(out) ? out : [];
+  detalle.copias = lista.length;
+  detalle.calidad = lista.length ? calidadDe(lista[0]) : "";
+}
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
 const BETA_KEY = "beta:activation";
 const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
@@ -101,16 +139,16 @@ async function estadoRemoto() {
       timeoutMs: 6000,
     });
   } catch (e) {
-    kino.log("LAT-ADD pared: sin respuesta (" + ((e && e.message) || e) + ") -> bloqueada");
+    traza("LAT-ADD pared: sin respuesta (" + ((e && e.message) || e) + ") -> bloqueada");
     return { requires: true, url: null };
   }
   if (res.status === 401 || res.status === 404) {
     // Our side of the setup, not the person's: read as "no code needed", never as a bad code.
-    kino.log("LAT-ADD pared: configuracion " + res.status + " -> sin codigo");
+    traza("LAT-ADD pared: configuracion " + res.status + " -> sin codigo");
     return { requires: false, url: null };
   }
   if (res.status < 200 || res.status >= 300) {
-    kino.log("LAT-ADD pared: http " + res.status + " -> bloqueada");
+    traza("LAT-ADD pared: http " + res.status + " -> bloqueada");
     return { requires: true, url: null };
   }
 
@@ -118,11 +156,11 @@ async function estadoRemoto() {
   try {
     data = res.json();
   } catch {
-    kino.log("LAT-ADD pared: respuesta ilegible -> bloqueada");
+    traza("LAT-ADD pared: respuesta ilegible -> bloqueada");
     return { requires: true, url: null };
   }
   if (!data || typeof data !== "object") {
-    kino.log("LAT-ADD pared: cuerpo raro -> bloqueada");
+    traza("LAT-ADD pared: cuerpo raro -> bloqueada");
     return { requires: true, url: null };
   }
 
@@ -138,7 +176,7 @@ async function estadoRemoto() {
     typeof data.install_url === "string" && /^https:\/\//.test(data.install_url)
       ? data.install_url
       : null;
-  kino.log("LAT-ADD pared: requiere codigo=" + requires + (url ? " con enlace" : ""));
+  traza("LAT-ADD pared: requiere codigo=" + requires + (url ? " con enlace" : ""));
   return { requires, url };
 }
 
@@ -152,7 +190,7 @@ async function requiereCodigo() {
 async function requireBeta() {
   if (estaActivado()) return;
   if (!(await estadoRemoto()).requires) return; // the panel has the plugin open: no code
-  kino.log("LAT-ADD beta: bloqueada, falta codigo");
+  traza("LAT-ADD beta: bloqueada, falta codigo");
   throw kino.error("auth_required", "beta blocked", { userMessage: BLOCKED_MSG });
 }
 
@@ -222,7 +260,7 @@ async function canjearCodigo(codigo) {
  */
 async function validarCodigo(codigo) {
   const r = await canjearCodigo(codigo);
-  kino.log("LAT-ADD codigo: " + (r.ok ? "activado" : "rechazado (" + r.motivo + ")"));
+  traza("LAT-ADD codigo: " + (r.ok ? "activado" : "rechazado (" + r.motivo + ")"));
   return r;
 }
 
@@ -336,7 +374,7 @@ async function reloadTab(def, s) {
   } catch (e) {
     // The person keeps what was on screen rather than an empty page; the reload button is
     // right there on the bar.
-    kino.log("LAT-ADD tab load failed", def.value, e.message);
+    traza("LAT-ADD tab load failed", def.value, e.message);
   }
   return { view: "home", tab: def.value, rows: loaded.rows, hero: loaded.hero, loaded: true };
 }
@@ -416,7 +454,11 @@ function wallScreen(s, installUrl) {
 function contribuidaVista() {
   try {
     const v = kino.storage.get(CONTRIB_VISTO);
-    return !!(v && typeof v === "object" && v.v);
+    // kino.storage turns whatever it is given into text, so this mark has landed here as "1", as
+    // the object that came back stringified, and as the object itself. Nothing else writes this
+    // key, so any value at all means the wall was already walked past -- including the stringified
+    // one, which is what every install that contributed before this read was written stored.
+    return !(v === null || v === undefined || v === "");
   } catch {
     return false;
   }
@@ -424,7 +466,8 @@ function contribuidaVista() {
 
 function marcarContribuida() {
   try {
-    kino.storage.set(CONTRIB_VISTO, { v: 1 });
+    // a bare string: storage converts values to text, so an object would come back unreadable
+    kino.storage.set(CONTRIB_VISTO, "1");
   } catch {
     // a wall that cannot remember itself shows itself again; nothing breaks
   }
@@ -481,6 +524,19 @@ function paredContribScreen(s) {
       paredTexto(
         "Con esta contribución ayudarás al desarrollo y mantendrás todo funcional. Ahora has desbloqueado uso ilimitado mientras tu link sea valido",
         "With this contribution you will help development and keep everything working. You have now unlocked unlimited use while your link is valid",
+        "lat_cb_lead",
+      ),
+    );
+    children.push(paredAccion("Continuar", "Continue", "contribContinuar", true));
+  } else if (estado === "gracias4k") {
+    children.push({
+      type: "Text", key: "lat_cb_title", text: "MUCHAAS GRACIAAS!", textEn: "THAAANK YOU SO MUCH!",
+      style: "h1", textAlign: "center",
+    });
+    children.push(
+      paredTexto(
+        "Has donado un link 4K! GRACIAS POR TU CONTRIBUCIÓN! Ayudarás mucho a la comunidad, y tendrás acceso ilimitado!",
+        "You have donated a 4K link! THANK YOU FOR YOUR CONTRIBUTION! You will help the community a lot, and you will have unlimited access!",
         "lat_cb_lead",
       ),
     );
@@ -1008,14 +1064,15 @@ export async function screenEvent(ev) {
       const d = r.json();
       if (r.ok && d && d.ok) {
         marcarContribuida();
-        return { state: { pared: "gracias", linkError: null } };
+        // A link that unlocked 4K earns the louder screen; anything else gets the plain one.
+        return { state: { pared: d.cuatrok ? "gracias4k" : "gracias", linkError: null } };
       }
       if (r.status === 400 || r.status === 403 || r.status === 404) {
         return { state: { pared: "invalido", linkError: null } };
       }
       return { state: { pared: "link", linkError: "No se pudo validar el link. Inténtalo de nuevo." } };
     } catch (e) {
-      kino.log("LAT-ADD contribuir: " + ((e && e.message) || e));
+      traza("LAT-ADD contribuir: " + ((e && e.message) || e));
       return { state: { pared: "link", linkError: "No se pudo validar el link. Inténtalo de nuevo." } };
     }
   }
@@ -1062,7 +1119,7 @@ export async function screenEvent(ev) {
     try {
       items = await buscar(q, null);
     } catch (e) {
-      kino.log("LAT-ADD screen search failed", e.message);
+      traza("LAT-ADD screen search failed", e.message);
     }
     // `rows` is dropped on purpose: the grid does not draw them and `state` has one budget.
     return {
@@ -1158,7 +1215,7 @@ async function rowFor(cat) {
     return { id: cat.key, title: cat.title, genre: cat.genre, ref: cat.key, items };
   } catch (e) {
     // One dead catalog must not cost the person the rest of Home.
-    kino.log("LAT-ADD row failed", cat.key, e.message);
+    traza("LAT-ADD row failed", cat.key, e.message);
     return null;
   }
 }
@@ -1197,7 +1254,7 @@ async function heroBanner() {
     };
   } catch (e) {
     // The banner is decoration: a dead hero costs the section nothing but its picture.
-    kino.log("LAT-ADD hero failed", e.message);
+    traza("LAT-ADD hero failed", e.message);
     return blank;
   }
 }
@@ -1233,7 +1290,7 @@ async function buscar(text, hints) {
         found.push(item);
       }
     } catch (e) {
-      kino.log("LAT-ADD search failed", cat.key, e.message);
+      traza("LAT-ADD search failed", cat.key, e.message);
     }
   }
   const titles = [text, ...(hints && hints.titles ? hints.titles : [])].filter(Boolean);
@@ -1309,6 +1366,14 @@ export async function episodes(ref) {
   return { series, episodes };
 }
 
+// The resolution the addon claims for one copy: "4K" when it says so, else the NNNp written in
+// its own name or title, else nothing -- which a report then simply omits rather than guessing.
+function calidadDe(stream) {
+  if (stream && stream.is4k === true) return "4K";
+  const m = /(\d{3,4})p/.exec(String((stream && stream.title) || "") + " " + String((stream && stream.name) || ""));
+  return m ? m[0] : "";
+}
+
 // The addon's own name for a copy: "🔀" is the direct edge, "⚡" a relay of that same edge,
 // a bare name is a node that only plays through Stremio's streaming server.
 function copyLabel(stream, index) {
@@ -1319,7 +1384,7 @@ function copyLabel(stream, index) {
   else if (name.indexOf("⚡") !== -1) origin = "Espejo";
   else if (stream.behaviorHints && stream.behaviorHints.notWebReady === true) origin = "Nodo " + (index + 1);
   const parts = [origin];
-  const res = stream.is4k === true ? "4K" : (/(\d{3,4})p/.exec(title + " " + name) || [])[0];
+  const res = calidadDe(stream);
   if (res) parts.push(res);
   if (/latino/i.test(title)) parts.push("Latino");
   else if (/castellano|español/i.test(title)) parts.push("Español");
@@ -1456,16 +1521,18 @@ async function pedirCliente() {
     const d = r.json();
     if (r.ok && d && typeof d.id === "string" && ID_CLIENTE_RE.test(d.id)) {
       try {
-        kino.storage.set(CLIENTE_KEY, { id: d.id });
+        // the id alone, as text: storage converts values to strings, so an object would come back
+        // as something this plugin could never recognise, and the device would register again
+        kino.storage.set(CLIENTE_KEY, d.id);
       } catch {
         // an id that will not persist costs one extra registration per run; nothing else
       }
-      kino.log("LAT-ADD cliente: registrado");
+      traza("LAT-ADD cliente: registrado");
       return d.id;
     }
-    kino.log("LAT-ADD cliente: registro http " + r.status);
+    traza("LAT-ADD cliente: registro http " + r.status);
   } catch (e) {
-    kino.log("LAT-ADD cliente: " + ((e && e.message) || e));
+    traza("LAT-ADD cliente: " + ((e && e.message) || e));
   }
   return "";
 }
@@ -1504,11 +1571,11 @@ async function pedirEnlaces(ref, enlaces, bytes) {
   try {
     t = kino.secret("proxyToken");
   } catch (e) {
-    kino.log("LAT-ADD canal: sin sello (" + ((e && e.message) || e) + ")");
+    traza("LAT-ADD canal: sin sello (" + ((e && e.message) || e) + ")");
     return null;
   }
   if (!t) {
-    kino.log("LAT-ADD canal: sin sello");
+    traza("LAT-ADD canal: sin sello");
     return null;
   }
 
@@ -1519,7 +1586,7 @@ async function pedirEnlaces(ref, enlaces, bytes) {
       // The worker does not know this id -- its records went away. Drop it, take a new one,
       // and ask exactly once more; a second refusal is a real failure, not a stale id.
       try {
-        kino.storage.set(CLIENTE_KEY, { id: "" });
+        kino.storage.set(CLIENTE_KEY, "");
       } catch {}
       cliente = await pedirCliente();
       continue;
@@ -1547,23 +1614,23 @@ async function pedirUnaVez(cliente, t, ref, enlaces, bytes) {
         // a refusal with no body is still a refusal
       }
       if (r.status === 429 && d && d.error === "limite_dia") {
-        kino.log("LAT-ADD canal: limite_dia ms=" + ms);
+        traza("LAT-ADD canal: limite_dia ms=" + ms);
         return { urls: null, motivo: "limite", limite: true };
       }
       if (r.status === 401 && d && d.error === "cliente") {
-        kino.log("LAT-ADD canal: cliente desconocido, se vuelve a registrar");
+        traza("LAT-ADD canal: cliente desconocido, se vuelve a registrar");
         return { reintentar: true };
       }
-      kino.log("LAT-ADD canal: http " + r.status + " ms=" + ms);
+      traza("LAT-ADD canal: http " + r.status + " ms=" + ms);
       return null;
     }
     const data = r.json();
     const urls = data && Array.isArray(data.urls) ? data.urls.filter((x) => typeof x === "string" && x) : [];
     if (!urls.length) {
-      kino.log("LAT-ADD canal: sin direcciones ms=" + ms);
+      traza("LAT-ADD canal: sin direcciones ms=" + ms);
       return null;
     }
-    kino.log(
+    traza(
       "LAT-ADD canal: " +
         (data.verificado === true ? "listo" : "descartado (" + motivoCorto(data.motivo) + ")") +
         medirTexto(data) +
@@ -1574,7 +1641,7 @@ async function pedirUnaVez(cliente, t, ref, enlaces, bytes) {
     );
     return { urls, motivo: data.motivo };
   } catch (e) {
-    kino.log("LAT-ADD canal: " + ((e && (e.code || e.message)) || e) + " ms=" + (Date.now() - t0));
+    traza("LAT-ADD canal: " + ((e && (e.code || e.message)) || e) + " ms=" + (Date.now() - t0));
     return null;
   }
 }
@@ -1653,6 +1720,24 @@ function motivoEstado(e) {
   return "error";
 }
 
+/**
+ * When the status reports stop until. Storage converts every value it is given to text, so this
+ * is kept as the epoch number itself and read back through one tolerant parse: the number, the
+ * string it became, or the object an older build wrote. Anything unparseable reads as "no pause",
+ * which only ever costs one extra report, never a stuck one.
+ */
+function statusPausaHasta() {
+  try {
+    const v = kino.storage.get(STATUS_PAUSA);
+    if (v === null || v === undefined || v === "") return 0;
+    if (typeof v === "object") return Number(v.hasta) || 0;
+    const n = Number(String(v).replace(/[^0-9]/g, ""));
+    return Number.isFinite(n) ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
 async function reportar(ok, ms, e, ref) {
   try {
     let marca;
@@ -1663,16 +1748,40 @@ async function reportar(ok, ms, e, ref) {
     }
     if (!marca) return;
 
-    const pausa = kino.storage.get(STATUS_PAUSA);
-    if (pausa && typeof pausa === "object" && Number(pausa.hasta) > Date.now()) return;
+    const pausa = statusPausaHasta();
+    if (pausa > Date.now()) return;
 
     const izquierda = 19000 - ms; // Kino's own resolve window: report only inside what is left
     if (izquierda < 1000) return;
 
     const cuerpo = { ok: !!ok, ms: ms };
     if (!ok) cuerpo.reason = motivoEstado(e);
+
+    // Everything the status page draws besides ok/ms/reason. A field left out reads as "—" over
+    // there, so each is sent only when this plugin actually knows it -- never as an empty string,
+    // which would show up as a dash anyway and only cost bytes in a timed request.
     const id = String(ref || "");
-    if (/^tt\d{7,}$/.test(id)) cuerpo.ref = id;
+    if (id) cuerpo.ref = id.slice(0, 120);
+    const lenguaje = typeof kino.lang === "string" ? kino.lang : "";
+    if (lenguaje) cuerpo.lang = lenguaje.slice(0, 12);
+    const copias = Number(detalle.copias);
+    if (Number.isFinite(copias) && copias > 0) cuerpo.streams = Math.min(99, Math.round(copias));
+    const calidad = String(detalle.calidad || "");
+    if (calidad) cuerpo.quality = calidad.slice(0, 12);
+    const reintento = String(detalle.reintento || "");
+    if (reintento) cuerpo.retry = reintento.slice(0, 60);
+    const app = typeof kino.appVersion === "string" ? kino.appVersion : "";
+    if (app) cuerpo.app = app.slice(0, 20);
+    const version = typeof VERSION === "string" ? VERSION : "";
+    if (version) cuerpo.version = version.slice(0, 20);
+    const aparato = typeof kino.device === "string" ? kino.device : "";
+    if (aparato) cuerpo.device = aparato.slice(0, 10);
+
+    // The lines this plugin wrote during the run, newest first, as the worker reads them: an
+    // array of strings, each already at the length the worker keeps. A single joined string is
+    // silently discarded on the other end, which is how a report arrives with a number and
+    // nothing anyone can act on. The worker trims again to 100 x 300.
+    if (trazas.length) cuerpo.logs = trazas.slice(-100);
 
     const r = await kino.fetch(STATUS_URL + STATUS_RUTA, {
       method: "POST",
@@ -1684,19 +1793,19 @@ async function reportar(ok, ms, e, ref) {
       // The sealed value went stale: nothing here can rotate it, so the reports stop until the
       // plugin is republished. No retry, no log line with anything spendable in it.
       try {
-        kino.storage.set(STATUS_PAUSA, { hasta: Date.now() + 12 * 3600 * 1000 });
-        kino.log("LAT-ADD status: token rechazado, reportes en pausa");
+        kino.storage.set(STATUS_PAUSA, String(Date.now() + 12 * 3600 * 1000));
+        traza("LAT-ADD status: token rechazado, reportes en pausa");
       } catch {}
       return;
     }
     if (!r.ok) throw new Error("http " + r.status);
     try {
-      kino.storage.set(STATUS_PAUSA, { hasta: 0 });
+      kino.storage.set(STATUS_PAUSA, "0");
     } catch {}
   } catch (err) {
     try {
-      kino.storage.set(STATUS_PAUSA, { hasta: Date.now() + 10 * 60 * 1000 });
-      kino.log("LAT-ADD status: reporte no enviado, pausa de 10 min");
+      kino.storage.set(STATUS_PAUSA, String(Date.now() + 10 * 60 * 1000));
+      traza("LAT-ADD status: reporte no enviado, pausa de 10 min");
     } catch {
       // a status worker that cannot be reached is never the reason this plugin fails
     }
@@ -1706,6 +1815,10 @@ async function reportar(ok, ms, e, ref) {
 async function resolveInterno(ref) {
   await null;
   const t0 = Date.now();
+  // A report describes this resolve and no other: the lines and counts gathered for the run
+  // before are dropped the moment a new one starts.
+  trazas.length = 0;
+  detalle = { copias: 0, calidad: "", reintento: "" };
   await requireBeta();
   const target = String(ref || "").trim();
   const episode = EPISODE_REF.exec(target);
@@ -1801,7 +1914,10 @@ async function resolveInterno(ref) {
 
   // The day's ten titles are spent: no fallback, no rotation, no origin link. The person is
   // told the limit in the same words the wall used, and the report below says "unsupported".
-  if (dir && dir.limite) throw kino.error("rate_limited", "daily limit reached", { userMessage: LIMITE_TEXTO });
+  if (dir && dir.limite) {
+    detalle.reintento = "limite_dia";
+    throw kino.error("rate_limited", "daily limit reached", { userMessage: LIMITE_TEXTO });
+  }
 
   // The account's links came back refused -- throttled (429) or dead (403: the signature expired
   // with it) -- or the service did not answer at all. Either way the other accounts the link
@@ -1816,9 +1932,13 @@ async function resolveInterno(ref) {
         continue;
       }
       const d2 = await pedirEnlaces(target, otra.out.map((o) => o.url), otra.out[0].want);
-      if (d2 && d2.limite) throw kino.error("rate_limited", "daily limit reached", { userMessage: LIMITE_TEXTO });
+      if (d2 && d2.limite) {
+        detalle.reintento = "limite_dia";
+        throw kino.error("rate_limited", "daily limit reached", { userMessage: LIMITE_TEXTO });
+      }
       if (!d2 || /^estado:4\d\d/.test(String(d2.motivo || ""))) continue;
-      kino.log("LAT-ADD canal: cuenta alterna copias=" + d2.urls.length);
+      traza("LAT-ADD canal: cuenta alterna copias=" + d2.urls.length);
+      detalle.reintento = "cuenta_alterna";
       out = otra.out;
       crudo = otra.crudo;
       anuncio0 = otra.anuncio;
@@ -1843,9 +1963,13 @@ async function resolveInterno(ref) {
     });
   }
 
+  // What the report below sends: every copy Kino was handed, and the quality the addon claims
+  // for the first of them.
+  detalleDe(out);
+
   const stream = { url: out[0].url, label: out[0].label, expiresInSeconds: out[0].expiresInSeconds };
   if (out.length > 1) stream.alternatives = out.slice(1, 9);
-  kino.log(
+  traza(
     "LAT-ADD resolve " +
       target +
       (anuncio0 > 0 ? " anuncio=" + anuncio0 + "GB" : "") +
@@ -1896,7 +2020,7 @@ function arranque() {
     const sellos = ["addonToken", "betaApiKey", "proxyToken", "statusToken"]
       .map((n) => n + "=" + estadoSello(n))
       .join(" ");
-    kino.log(
+    traza(
       "LAT-ADD v" +
         VERSION +
         " arranca | kino " +
@@ -1908,8 +2032,8 @@ function arranque() {
         " " +
         (kino.lang || ""),
     );
-    kino.log("LAT-ADD sellos " + sellos);
-    kino.log(
+    traza("LAT-ADD sellos " + sellos);
+    traza(
       "LAT-ADD canal " +
         PUERTA +
         " " +
@@ -1918,7 +2042,7 @@ function arranque() {
   } catch (e) {
     // A log line is never allowed to be the reason the plugin fails to load.
     try {
-      kino.log("LAT-ADD arranque: " + ((e && e.message) || e));
+      traza("LAT-ADD arranque: " + ((e && e.message) || e));
     } catch {
       /* nothing left to do */
     }

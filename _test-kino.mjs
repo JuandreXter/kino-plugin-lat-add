@@ -21,8 +21,11 @@ globalThis.kino = {
   log: () => {},
   error(code, message, options) { return Object.assign(new Error(message), { code, ...(options || {}) }); },
   storage: {
+    // The real kino.storage converts every value to text (docs/kino-api.md: "values are converted
+    // to strings"). Keeping objects whole here would hide a plugin that stores an object and reads
+    // back "[object Object]" -- which is exactly how the contribution wall forgot it had been seen.
     get: (k) => (k in leer() ? leer()[k] : undefined),
-    set: (k, v) => { const s = leer(); s[k] = v; escribir(s); },
+    set: (k, v) => { const s = leer(); s[k] = String(v); escribir(s); },
     remove: (k) => { const s = leer(); delete s[k]; escribir(s); },
   },
   // Como Kino: json() sincrónico, el cuerpo leído de una vez.
@@ -79,8 +82,10 @@ const listaPared = Array.isArray(errPared) ? errPared : errPared?.errors || errP
 chk('contribución: checkScreenTree sin errores', !listaPared || listaPared.length === 0, JSON.stringify(errPared)?.slice(0, 400));
 
 // --- cine ------------------------------------------------------------------
-// La pared de contribución ya fue vista: el cine se dibuja sin ella.
-escribir({ 'beta:activation': FLAG, 'lat:contrib': { v: 1 } });
+// La pared de contribución ya fue vista: el cine se dibuja sin ella. La marca se escribe como la
+// escribe el plugin y como Kino la devuelve: texto. El valor antiguo, un objeto, sigue leyéndose
+// como visto -- es lo que guardó toda instalación que ya había contribuido antes de esta versión.
+escribir({ 'beta:activation': FLAG, 'lat:contrib': '1' });
 avisos.length = 0;
 const st = (await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...ctx })).state;
 const cine = await plugin.screen({ state: st, ...ctx });
@@ -97,6 +102,20 @@ chk('cine: immersive se conserva', /"immersive"\s*:\s*true/.test(JSON.stringify(
 const errCine = checkScreenTree(JSON.parse(JSON.stringify(cine)), 'es', undefined, { settings: false, apiVersion: 35 });
 const listaCine = Array.isArray(errCine) ? errCine : errCine?.errors || errCine?.issues || [];
 chk('cine: checkScreenTree sin errores', !listaCine || listaCine.length === 0, JSON.stringify(errCine)?.slice(0, 500));
+
+// --- la marca que dejó la versión anterior -------------------------------------------------------
+// Hasta 2.8.0 la marca se guardaba como objeto, y kino.storage devuelve el valor convertido en
+// texto: toda instalación que ya había contribuido quedó con "[object Object]" guardado. Ese valor
+// tiene que seguir leyéndose como visto, o el muro vuelve a salirle en la cara justo después de
+// haberlo pasado. Es el defecto que reportó quien instaló 2.7.0.
+escribir({ 'beta:activation': FLAG, 'lat:contrib': '[object Object]' });
+const stVieja = (await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...ctx })).state;
+chk('marca vieja: el muro no vuelve', !stVieja.pared, `pared=${stVieja.pared}`);
+
+// Y una instalación nueva que todavía no ha contribuido sí lo ve.
+escribir({ 'beta:activation': FLAG });
+const stSinMarca = (await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...ctx })).state;
+chk('sin marca: el muro sí sale', stSinMarca.pared === 'inicio', `pared=${stSinMarca.pared}`);
 
 if (existsSync(STORAGE)) unlinkSync(STORAGE);
 console.log(`\n${fallos === 0 ? 'TODO EN VERDE' : fallos + ' FALLOS'}`);
