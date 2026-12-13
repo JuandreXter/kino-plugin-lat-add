@@ -25,7 +25,7 @@ const kino = {
 };
 const UA = 'test';
 
-const api = new Function('kino', 'UA', `${bloque}; return { advertisedGiB, realMediaUrl, honestUrl, mediaBytes };`)(kino, UA);
+const api = new Function('kino', 'UA', `${bloque}; return { advertisedGiB, realMediaUrl, honestUrl, mediaBytes, motivoCorto };`)(kino, UA);
 
 let fallos = 0;
 function chk(label, got, want) {
@@ -87,6 +87,14 @@ chk('honestUrl sin tamaño conserva', sinDato, 'https://node8.lat-add.com/media/
 kino.fetch = async () => { throw new Error('red caída'); };
 const sinRed = await api.honestUrl('https://node8.lat-add.com/media/x/video.mkv?sig=a', { title: '4.3 GB' });
 chk('honestUrl sin red conserva', sinRed, 'https://node8.lat-add.com/media/x/video.mkv?sig=a');
+
+// El registro tiene que leer "respuesta 403", no "respuesta :403" -- el corte de "estado:" son
+// siete caracteres, no seis.
+chk('motivoCorto estado:403', api.motivoCorto('estado:403'), 'respuesta 403');
+chk('motivoCorto estado:429', api.motivoCorto('estado:429'), 'respuesta 429');
+chk('motivoCorto estado:502', api.motivoCorto('estado:502'), 'respuesta 502');
+chk('motivoCorto desconocido pasa tal cual', api.motivoCorto('algo_raro'), 'algo_raro');
+chk('motivoCorto vacío no revienta', api.motivoCorto(''), '?');
 
 console.log(`\n${fallos === 0 ? 'TODO EN VERDE' : fallos + ' FALLOS'}`);
 process.exit(fallos === 0 ? 0 : 1);

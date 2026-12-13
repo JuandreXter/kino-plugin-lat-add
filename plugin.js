@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.6.0";
+const VERSION = "2.6.1";
 const BETA_HOST = "https://bot.juandrexter.workers.dev";
 const BETA_KEY = "beta:activation";
 const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
@@ -1180,17 +1180,13 @@ async function pedirEnlaces(ref, enlaces, bytes) {
         " ms=" +
         ms,
     );
-    return urls;
+    return { urls, motivo: data.motivo };
   } catch (e) {
     kino.log("LAT-ADD canal: " + ((e && (e.code || e.message)) || e) + " ms=" + (Date.now() - t0));
     return null;
   }
 }
 
-/**
- * The service names its refusals in short words; a log line has to say what a person can act on.
- * Anything unrecognised is passed through untouched rather than hidden behind a generic label.
- */
 /**
  * The other addon accounts the link service holds, in the order they should be asked, for this
  * title. Empty when nothing else is configured or when the service is out of reach -- either way
@@ -1225,10 +1221,16 @@ const MOTIVOS_CANAL = {
   sin_medir: "sin medir",
 };
 
+/**
+ * The service names its refusals in short words; a log line has to say what a person can act on.
+ * Anything unrecognised is passed through untouched rather than hidden behind a generic label.
+ */
 function motivoCorto(m) {
   const s = String(m || "?");
   if (MOTIVOS_CANAL[s]) return MOTIVOS_CANAL[s];
-  if (s.indexOf("estado:") === 0) return "respuesta " + s.slice(6);
+  // "estado:" is seven characters: slicing at six leaves the colon in front of the number and the
+  // log reads "respuesta :403".
+  if (s.indexOf("estado:") === 0) return "respuesta " + s.slice(7);
   return s;
 }
 
@@ -1331,12 +1333,13 @@ export async function resolve(ref) {
 
   // One call swaps the sealed marker for addresses on the link service; a copy it does not
   // answer for keeps its own link, so a fault there costs that copy and not the title.
-  let direcciones = await pedirEnlaces(target, out.map((o) => o.url), out[0].want);
+  let dir = await pedirEnlaces(target, out.map((o) => o.url), out[0].want);
 
-  // The account's links came back throttled: it has spent its connections. The link service's
-  // other accounts are asked for the same title and the first one that is not throttled takes
-  // over -- a new address signs fresh links, and that signature is where the quota lives.
-  if (direcciones && /^estado:429/.test(String(direcciones.motivo || ""))) {
+  // The account's links came back refused -- throttled (429) or dead (403: the signature expired
+  // with it) -- or the service did not answer at all. Either way the other accounts the link
+  // service holds are asked for the same title, and the first one that is not refused takes
+  // over: a new address signs fresh links, and that signature is where the quota lives.
+  if (!dir || /^estado:4\d\d/.test(String(dir.motivo || ""))) {
     for (const cuenta of await cuentasAlternas(target)) {
       let otra;
       try {
@@ -1345,14 +1348,16 @@ export async function resolve(ref) {
         continue;
       }
       const d2 = await pedirEnlaces(target, otra.out.map((o) => o.url), otra.out[0].want);
-      if (d2 && /^estado:429/.test(String(d2.motivo || ""))) continue;
+      if (!d2 || /^estado:4\d\d/.test(String(d2.motivo || ""))) continue;
+      kino.log("LAT-ADD canal: cuenta alterna copias=" + d2.urls.length);
       out = otra.out;
       crudo = otra.crudo;
-      direcciones = d2;
+      dir = d2;
       break;
     }
   }
 
+  const direcciones = dir ? dir.urls : null;
   if (direcciones) {
     for (let i = 0; i < out.length && i < direcciones.length; i++) out[i].url = direcciones[i];
   }
