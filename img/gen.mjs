@@ -66,10 +66,17 @@ function png(w, h, px) {
 
 // --- el scrim: 2048 x 128, transparente arriba y fondo del tema abajo --------
 //
-// El ancho no es decorativo: con `fit: "cover"` la imagen se recorta por el lado que le sobra,
-// y sólo se ve de arriba a abajo si su relación ancho/alto es mayor que la del hueco. El hueco
-// es pantalla x 320, y una TV llega a 12:1 -- a 4 x 256 (0.02:1) cover recortaba el alto y lo
-// que quedaba era la fila del medio: una lavada plana de un 31 %, sin fundido y sin pie.
+// `fit: "cover"` escala la imagen hasta cubrir el hueco (pantalla x 320) y recorta el eje
+// que sobra. Si la relación ancho/alto de la imagen es mayor o igual que la del hueco, el
+// escalado lo fija el alto y sólo se recorta el ancho; como todas las filas del degradado
+// son idénticas, ese recorte lateral no se ve y el fundido llega entero de arriba a abajo.
+// El hueco va de 1.22:1 (teléfono) a 12:1 (TV), así que se pide 16:1: la misma relación y
+// el mismo motivo que el scrim de megavideo (1024 x 64) -- "a ramp whose lines are all the
+// same looks the same however cover crops it". A 4 x 256 (0.02:1) cover recortaba el alto
+// y sólo quedaba la fila del medio: una lavada plana de un 31 %, sin fundido ni pie.
+//
+// La curva es la de megavideo ([[0,0],[0.7,1],[1,1]]): lineal hasta opacidad total al 70 %
+// del alto y de ahí hasta el piso ya es fondo puro, que es donde se apoyan título y botones.
 
 const FONDO = [11, 13, 26]; // #0B0D1A, theme.background: el último píxel tiene que ser la página
 
@@ -79,8 +86,8 @@ function scrim() {
   const px = Buffer.alloc(w * h * 4);
   for (let y = 0; y < h; y++) {
     const t = y / (h - 1);
-    // Gamma 1.7: los primeros 100 px casi no tapan la imagen, el último tercio ya es fondo.
-    const a = Math.round(255 * Math.pow(t, 1.7));
+    // [[0,0],[0.7,1],[1,1]] como megavideo: opaco al 70 % y fondo puro hasta el piso.
+    const a = Math.round(255 * Math.min(1, t / 0.7));
     for (let x = 0; x < w; x++) {
       const o = (y * w + x) * 4;
       px[o] = FONDO[0];
