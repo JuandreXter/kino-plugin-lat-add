@@ -30,6 +30,11 @@ globalThis.kino = {
     if (String(url).indexOf('/api/plugin/') >= 0) {
       return { status: 200, ok: true, headers: {}, json: () => JSON.parse(PANEL), text: () => PANEL };
     }
+    // El registro de cliente, fingido: la prueba no escribe en el servidor.
+    if (String(url).indexOf('/v1/registro') >= 0) {
+      const body = JSON.stringify({ ok: true, id: 'a'.repeat(32), links: 0 });
+      return { status: 200, ok: true, headers: {}, json: () => JSON.parse(body), text: () => body };
+    }
     const r = await fetch(url, { method: (opts && opts.method) || 'GET', headers: (opts && opts.headers) || {}, redirect: 'follow' });
     const headers = {};
     for (const [k, v] of r.headers) headers[k.toLowerCase()] = v;
@@ -61,8 +66,21 @@ const errMuro = checkScreenTree(JSON.parse(JSON.stringify(muro)), 'es', undefine
 const listaMuro = Array.isArray(errMuro) ? errMuro : errMuro?.errors || errMuro?.issues || [];
 chk('muro: checkScreenTree sin errores', !listaMuro || listaMuro.length === 0, JSON.stringify(errMuro)?.slice(0, 400));
 
-// --- cine ------------------------------------------------------------------
+// --- muro de contribución ---------------------------------------------------
 escribir({ 'beta:activation': FLAG });
+avisos.length = 0;
+const pared = await plugin.screen({ state: { pared: 'inicio' }, ...ctx });
+const normPared = normalizeNode(JSON.parse(JSON.stringify(pared)), log);
+const avisosPared = avisos.slice();
+chk('contribución: Kino no se lo come', JSON.stringify(normPared).length > 100, `${JSON.stringify(normPared).length} bytes`);
+chk('contribución: sin avisos del normalizador', avisosPared.length === 0, avisosPared.join(' | '));
+const errPared = checkScreenTree(JSON.parse(JSON.stringify(pared)), 'es', undefined, { settings: false, apiVersion: 35 });
+const listaPared = Array.isArray(errPared) ? errPared : errPared?.errors || errPared?.issues || [];
+chk('contribución: checkScreenTree sin errores', !listaPared || listaPared.length === 0, JSON.stringify(errPared)?.slice(0, 400));
+
+// --- cine ------------------------------------------------------------------
+// La pared de contribución ya fue vista: el cine se dibuja sin ella.
+escribir({ 'beta:activation': FLAG, 'lat:contrib': { v: 1 } });
 avisos.length = 0;
 const st = (await plugin.screenEvent({ name: 'open', state: {}, lang: 'es', ...ctx })).state;
 const cine = await plugin.screen({ state: st, ...ctx });

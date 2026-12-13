@@ -45,6 +45,20 @@ globalThis.kino = {
         json: () => JSON.parse(text), text: () => text,
       };
     }
+    // Las tres rutas del canal con cliente: fingidas, para que la pared de contribución no
+    // dependa de la red ni de ningún enlace real.
+    const responde = (status, body) => {
+      const text = JSON.stringify(body);
+      return { status, ok: status >= 200 && status < 300, headers: {}, json: () => JSON.parse(text), text: () => text };
+    };
+    if (String(url).indexOf('/v1/registro') >= 0) return responde(200, { ok: true, id: 'a'.repeat(32), links: 0 });
+    if (String(url).indexOf('/v1/estado') >= 0) return responde(200, { ok: true, links: 1, ilimitado: true, limite: 10, resueltos: 0, quedan: -1 });
+    if (String(url).indexOf('/v1/contribuir') >= 0) {
+      let link = '';
+      try { link = new URL(String(url)).searchParams.get('link') || ''; } catch { /* no link */ }
+      const valido = link.indexOf('link-bueno') >= 0;
+      return responde(valido ? 200 : 400, valido ? { ok: true, links: 1 } : { ok: false, error: 'link' });
+    }
     const r = await fetch(url, { method: (opts && opts.method) || 'GET', headers: (opts && opts.headers) || {}, redirect: 'follow' });
     const headers = {};
     for (const [k, v] of r.headers) headers[k.toLowerCase()] = v;
@@ -227,6 +241,95 @@ chk('state trae el héroe como lista', Array.isArray(st.hero) && st.hero.length 
 chk('el héroe lleva imagen', typeof st.hero?.[0]?.image === 'string');
 chk('ningún riel lleva backdrop', st.rows.every((r) => r.items.every((i) => !i.backdrop)));
 chk('cada riel ≤ 60 elementos', st.rows.every((r) => r.items.length <= 60), `máx=${Math.max(...st.rows.map((r) => r.items.length))}`);
+
+// --- 3b. el muro de contribución ---------------------------------------------
+// Aparece una vez, dentro de la pantalla, después del código beta: cuatro estados con la copia
+// exacta, y solo Continuar la despide para siempre.
+const pared0 = await plugin.screen({ state: st, ...phone });
+chk('contribución: aparece tras activar', JSON.stringify(pared0).includes('Primero que todo...'));
+chk(
+  'contribución: texto exacto',
+  JSON.stringify(pared0).includes(
+    'Este plugin usa un servidor para resolver y autenticar con los nodos de LAT-ADD. Pero este servidor será limitado por mucho uso, causando fallos. Tú puedes ayudar, y a cambio recibir más uso.',
+  ),
+);
+chk('contribución: Ayudar y Cancelar', JSON.stringify(pared0).includes('Ayudar') && JSON.stringify(pared0).includes('Cancelar'));
+chk('contribución: Scaffold con cierre', pared0.type === 'Scaffold' && pared0.appBar?.leading?.onPressed?.close === true);
+chk('contribución: sin píldora ni rieles', contarKey(pared0, 'lat_pill') === 0 && contar(pared0, 'titleRail') === 0);
+const cp1 = offScale(pared0);
+chk('contribución: sin valor fuera de escala', cp1.length === 0, cp1.join(', '));
+const ck1 = sinKey(pared0);
+chk('contribución: todo nodo lleva key', ck1.length === 0, ck1.join(', '));
+
+// Ayudar abre el formulario del link, con su copia y su envío.
+const stLink = (await plugin.screenEvent({ name: 'contribAyudar', state: st, lang: 'es' })).state;
+chk('contribución: Ayudar pasa al link', stLink.pared === 'link');
+const vistaLink = await plugin.screen({ state: stLink, ...phone });
+chk('link: título exacto', JSON.stringify(vistaLink).includes('Ayuda con tu link'));
+chk(
+  'link: texto exacto',
+  JSON.stringify(vistaLink).includes(
+    'Pega aquí abajo tu link de acceso de LAT-ADD. Se guardará de manera segura en los servidores y solo se usará para autenticación con los nodos, mejorando velocidad y reproducción.',
+  ),
+);
+chk('link: un campo', contar(vistaLink, 'textfield') === 1);
+chk('link: botón Guardar link', JSON.stringify(vistaLink).includes('Guardar link'));
+chk('link: el envío es contribGuardar', JSON.stringify(vistaLink).includes('"onSubmitted":"contribGuardar"'));
+
+// El servidor rechaza el link → el estado de inválido, con su copia y sus dos salidas.
+const stMalo = (
+  await plugin.screenEvent({ name: 'contribGuardar', value: { contribLink: 'https://ejemplo.com/manifest.json' }, state: stLink, lang: 'es' })
+).state;
+chk('link malo → inválido', stMalo.pared === 'invalido', stMalo.pared);
+const vistaMalo = await plugin.screen({ state: stMalo, ...phone });
+chk('inválido: título exacto', JSON.stringify(vistaMalo).includes('Link inválido'));
+chk(
+  'inválido: texto exacto',
+  JSON.stringify(vistaMalo).includes(
+    'Tu link no es válido, está desactivado o baneado. Puedes reintentar y colocar otro link o continuar sin contribuir.',
+  ),
+);
+chk('inválido: Reintentar y Continuar', JSON.stringify(vistaMalo).includes('Reintentar') && JSON.stringify(vistaMalo).includes('Continuar'));
+
+// Reintentar vuelve al formulario.
+const stReintento = (await plugin.screenEvent({ name: 'contribReintentar', state: stMalo, lang: 'es' })).state;
+chk('inválido: Reintentar vuelve al link', stReintento.pared === 'link');
+
+// Un link bueno → las gracias.
+const stGracias = (
+  await plugin.screenEvent({ name: 'contribGuardar', value: { contribLink: 'https://lat-add.lzid.me/link-bueno-prueba' }, state: stReintento, lang: 'es' })
+).state;
+chk('link bueno → gracias', stGracias.pared === 'gracias', stGracias.pared);
+const vistaGracias = await plugin.screen({ state: stGracias, ...phone });
+chk('gracias: título exacto', JSON.stringify(vistaGracias).includes('GRACIAS!'));
+chk(
+  'gracias: texto exacto',
+  JSON.stringify(vistaGracias).includes(
+    'Con esta contribución ayudarás al desarrollo y mantendrás todo funcional. Ahora has desbloqueado uso ilimitado mientras tu link sea valido',
+  ),
+);
+chk('gracias: Continuar', JSON.stringify(vistaGracias).includes('Continuar'));
+
+// Cancelar → uso normal, con sus dos botones.
+const stLimite = (await plugin.screenEvent({ name: 'contribCancelar', state: st, lang: 'es' })).state;
+chk('contribución: Cancelar pasa a uso normal', stLimite.pared === 'limite');
+const vistaLimite = await plugin.screen({ state: stLimite, ...phone });
+chk('uso normal: título exacto', JSON.stringify(vistaLimite).includes('Uso normal'));
+chk(
+  'uso normal: texto exacto',
+  JSON.stringify(vistaLimite).includes(
+    'Las contribuciones mantienen todo funcionando. Si has elegido no contribuir, para mantener todo funcional, se te pondrá un límite de uso. Tu dispositivo podrá llamar solo 10 veces al servidor durante este día.',
+  ),
+);
+chk('uso normal: Contribuir y Continuar', JSON.stringify(vistaLimite).includes('Contribuir') && JSON.stringify(vistaLimite).includes('Continuar'));
+
+// Continuar despide la muro para siempre: marca la vista y devuelve el catálogo.
+const tras = await plugin.screenEvent({ name: 'contribContinuar', state: st, lang: 'es', ...phone });
+chk('contribución: Continuar deja la marca', leer()['lat:contrib']?.v === 1, JSON.stringify(leer()['lat:contrib']));
+chk('contribución: Continuar devuelve el catálogo', Array.isArray(tras.state.rows) && tras.state.rows.length > 0 && !tras.state.pared, `filas=${tras.state.rows?.length}`);
+const trasVista = await plugin.screen({ state: tras.state, ...phone });
+chk('contribución: ya no vuelve a aparecer', !JSON.stringify(trasVista).includes('Primero que todo...'));
+Object.assign(st, { pared: null });
 
 // --- 4. teléfono -------------------------------------------------------------
 const cine = await plugin.screen({ state: st, ...phone });

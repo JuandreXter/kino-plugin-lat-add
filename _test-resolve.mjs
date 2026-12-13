@@ -41,7 +41,7 @@ globalThis.kino = {
   },
   fetch: async (url) => {
     const u = new URL(url);
-    llamadas.push(u.host + u.pathname);
+    llamadas.push(u.host + u.pathname + u.search);
     if (u.host === "lat-add.lzid.me") {
       // La cuenta es el segmento del medio: /<token>/stream/movie/<id>.json
       const cuenta = u.pathname.split("/")[1] || "";
@@ -51,6 +51,8 @@ globalThis.kino = {
     }
     if (u.host === "lat-add.juandrexter.workers.dev") {
       if (u.pathname === "/v1/accesos") return r({ ok: true, accesos: guion.cuentas });
+      if (u.pathname === "/v1/registro") return r({ ok: true, id: "b".repeat(32), links: 0 });
+      if (u.pathname === "/v1/estado") return r({ ok: true, links: 0, ilimitado: false, limite: 10, resueltos: 0, quedan: 10 });
       if (u.pathname === "/v1/link") {
         const n = ++guion.intentos;
         if (guion.link) return guion.link(n);
@@ -59,6 +61,7 @@ globalThis.kino = {
       // honestUrl mide con HEAD y lee el content-range.
       return { status: 206, ok: true, headers: { "content-range": "bytes 0-0/4645104031" } };
     }
+    if (u.host === "status.juandrexter.workers.dev" && guion.statusRoto) throw new Error("status caído");
     return { status: 206, ok: true, headers: { "content-range": "bytes 0-0/4645104031" } };
   },
 };
@@ -127,6 +130,30 @@ guion.streams = [];
 guion.cuentas = [];
 res = await lanza(() => mod.resolve("tt32606305"));
 ok(res.e && res.e.code === "not_found", "sin copias lanza el error que el jugador entiende");
+
+// --- 6. el cliente, el límite del día y el reporte de estado ------------------------------------
+ok(llamadas.some((h) => h.includes("/v1/registro")), "el id de cliente se pidió al servidor");
+ok(
+  llamadas.some((h) => h.includes("/v1/link") && /[?&]c=[0-9a-f]{32}(?:&|$)/.test(h)),
+  "cada /v1/link lleva el id de cliente",
+);
+ok(
+  llamadas.some((h) => h.startsWith("status.juandrexter.workers.dev/api/report")),
+  "cada resolve reporta al estado",
+);
+
+// El límite del día corta el resolve con su propio error: ni fallback ni cuenta alterna.
+guion.streams = [{ url: "https://node1.lat-add.com/media/ok/video.mkv?sig=b", title: "💾 4.3 GB" }];
+guion.link = () => r({ ok: false, error: "limite_dia", limite: 10, quedan: 0 }, 429);
+res = await lanza(() => mod.resolve("tt32606305"));
+ok(res.e && res.e.code === "rate_limited", "el límite del día lanza rate_limited", res.e && res.e.code);
+
+// Un reporte que no se puede enviar no cambia ni retrasa el resultado.
+guion.link = null;
+guion.statusRoto = true;
+res = await lanza(() => mod.resolve("tt32606305"));
+ok(!res.e && res.v && typeof res.v.url === "string", "un status caído no toca el resultado", res.e && res.e.code);
+guion.statusRoto = false;
 
 rmSync(COPIA, { force: true });
 console.log(fallos ? "\n" + fallos + " FALLOS" : "\nTODO VERDE");
