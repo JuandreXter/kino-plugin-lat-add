@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "3.0.1";
+const VERSION = "3.1.0";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
@@ -1090,6 +1090,18 @@ export async function resolve(ref) {
   );
 
   if (!out.length) throw kino.error("unavailable", "Esta fuente ya no tiene este título.");
+
+  if (out[0].url.length <= 2048) {
+    return {
+      external: {
+        protocol: "juanresolve-local",
+        ref: out[0].url,
+        resolver: "com.juanresolve.localengine",
+      },
+      label: out[0].label,
+      expiresInSeconds: out[0].expiresInSeconds,
+    };
+  }
 
   const stream = { url: out[0].url, label: out[0].label, expiresInSeconds: out[0].expiresInSeconds };
   if (out.length > 1) stream.alternatives = out.slice(1, 9);
