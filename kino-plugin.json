@@ -1,7 +1,7 @@
 {
   "id": "lat-add",
   "name": "LAT-ADD",
-  "version": "3.1.6",
+  "version": "3.1.7",
   "apiVersion": 35,
   "entry": "plugin.js",
   "description": "CatÃ¡logo latino con reproducciÃ³n directa: pelÃ­culas, series, anime y K-Dramas. Pantalla inmersiva con hÃ©roe grande y muro de activaciÃ³n beta. Requiere cÃ³digo beta.",
@@ -27,7 +27,7 @@
     "package": "com.juanresolve.localengine",
     "apk": {
       "url": "https://github.com/JuandreXter/kino-plugin-lat-add/releases/download/engine-v1.0.0/JuanResolveLocalEngine.apk",
-      "sha256": "eeae6e1441d5a62f89d052f2c7e22983f57386359327de330d028855158a9edd",
+      "sha256": "19614c1aee4350e88c33e5495c6b1f142e760f1f0ba311aff605f356d4e01437",
       "label": "JuanResolve Local Engine"
     }
   },
@@ -70,6 +70,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "716d395bac77af75d65276c07375e0959fa4777e88abae9fb4deb0f8cda6c4baa4ec4fb2153e76edd3ba9ce93de1af654077e4f2896bbe87dd1e2663797f6e01"
+    "value": "0b934c6ea04ef7bb816ba17dc3bb34aab22bf20083ed194cd0c90bf861029172a5c704ff662e04e849f85483bdea0fb4599e7aab9681ac922106773b909cfe09"
   }
 }
