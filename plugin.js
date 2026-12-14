@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "3.1.5";
+const VERSION = "3.1.6";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
@@ -335,6 +335,19 @@ function slideItem(item) {
 
 // One tab's rows, straight from the addon, plus the hero its first row feeds. A row that fails
 // to load is dropped by rowsFor, so the first row here is the first one that answered.
+const RANK_ART = [
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank1.png", w: 69 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank2.png", w: 112 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank3.png", w: 110 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank4.png", w: 132 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank5.png", w: 117 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank6.png", w: 115 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank7.png", w: 109 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank8.png", w: 117 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank9.png", w: 114 },
+  { url: "https://cdn.jsdelivr.net/gh/JuandreXter/kino-plugin-lat-add@main/img/rank10.png", w: 201 },
+];
+
 async function loadTab(value) {
   const rows = await rowsFor(tabDef(value).rows);
   const byKey = new Map(rows.map((r) => [r.id, r.items || []]));
@@ -348,9 +361,19 @@ async function loadTab(value) {
       if (series[i]) heroPool.push(series[i]);
     }
     if (heroPool.length < 5) heroPool = heroPool.concat(recent);
+  } else {
+    for (const r of rows) {
+      for (const it of (r.items || [])) {
+        if (it.backdrop) heroPool.push(it);
+      }
+    }
   }
-  if (!heroPool.length && rows.length && Array.isArray(rows[0].items)) {
-    heroPool = rows[0].items.filter((i) => i.backdrop || i.poster);
+  if (!heroPool.length) {
+    for (const r of rows) {
+      for (const it of (r.items || [])) {
+        if (it.backdrop || it.poster) heroPool.push(it);
+      }
+    }
   }
   const seenHero = new Set();
   const hero = [];
@@ -694,37 +717,45 @@ function heroView(items, insets) {
 
 function top10Rail(items) {
   if (!Array.isArray(items) || !items.length) return [];
-  const cards = items.slice(0, 10).map((item, idx) => ({
-    type: "Stack", key: "lat_top_card_" + idx, w: 160, h: 160,
-    onTap: { go: { title: goData(item) } },
+  const cells = [];
+  for (let i = 0; i < items.length && i < RANK_ART.length; i += 1) {
+    const item = items[i];
+    const art = RANK_ART[i];
+    const numW = Math.round(art.w * 0.75);
+    const left = Math.round(numW * 0.6);
+    const boxes = [160, 200, 240];
+    let width = boxes[boxes.length - 1];
+    for (let j = 0; j < boxes.length; j += 1) if (boxes[j] >= left + 107) { width = boxes[j]; break; }
+    const children = [];
+    if (item.poster || item.backdrop) {
+      children.push({
+        type: "Image", key: "lat_top_img_" + i, url: item.poster || item.backdrop, aspect: "2:3",
+        fit: "cover", h: 160, radius: "medium", alt: item.title,
+        positioned: { left: left, top: 0, width: 107, height: 160 },
+      });
+    }
+    children.push({
+      type: "Image", key: "lat_top_num_" + i, url: art.url, aspect: art.w + ":160", fit: "contain", h: 120,
+      alt: String(i + 1), positioned: { left: 0, bottom: 0, width: numW, height: 120 },
+    });
+    cells.push({
+      type: "Stack", key: "lat_top_" + i, w: width, h: 160,
+      onTap: { go: { title: goData(item) } }, children,
+    });
+  }
+  return [{
+    type: "Column", key: "lat_top", gap: 8,
     children: [
-      ...(item.poster
-        ? [{
-            type: "Image", key: "lat_top_img_" + idx, url: item.poster,
-            w: 120, h: 160, aspect: "2:3", fit: "cover", radius: "medium",
-            alt: item.title, positioned: { right: 0, top: 0, bottom: 0 },
-          }]
-        : []),
-      {
-        type: "Text", key: "lat_top_num_" + idx, text: String(idx + 1),
-        style: "hero", bold: true, color: "primary",
-        positioned: { left: 0, bottom: 0 },
-      },
+      { type: "Text", key: "lat_top_title", text: "Top 10 en LAT-ADD", textEn: "Top 10 on LAT-ADD", style: "h4", bold: true },
+      { type: "SingleChildScrollView", key: "lat_top_scroll", direction: "horizontal", gap: 8, children: cells },
     ],
-  }));
-  return [
-    { type: "Text", key: "lat_top_title", text: "Top 10 hoy", textEn: "Top 10 today", style: "h4", bold: true },
-    {
-      type: "SingleChildScrollView", key: "lat_top_scroll", direction: "horizontal",
-      children: [{ type: "Row", key: "lat_top_row", gap: 12, children: cards }],
-    },
-  ];
+  }];
 }
 
 function latBody(s, active, insets) {
   const side = { top: 0, bottom: 0, start: 16, end: 16 };
   const rows = (s && s.rows) || [];
-  const hero = active === "inicio" && s && Array.isArray(s.hero) && s.hero.length ? s.hero : null;
+  const hero = s && Array.isArray(s.hero) && s.hero.length ? s.hero : null;
   const top10 = active === "inicio" && s && Array.isArray(s.top10) && s.top10.length ? s.top10 : [];
   const below = [];
 
