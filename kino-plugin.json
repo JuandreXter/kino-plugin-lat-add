@@ -1,7 +1,7 @@
 {
   "id": "lat-add",
   "name": "LAT-ADD",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "apiVersion": 35,
   "entry": "plugin.js",
   "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas. Pantalla inmersiva con héroe grande y muro de activación beta. Requiere código beta.",
@@ -61,6 +61,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "33bec91aa93f49e0cc94360d972245b00fe64e831d65fe527b4958b093d6ae7a444ed2d45a74cf4f9bc91b201d3ecf0c3d059bce8e84e82a085f1881cc9d1105"
+    "value": "2bf662926c46017f6f7aab44580f2f9c85ee2b525b14af671a4273a0759783bf89553cfa0ec4a061674e78573a5605b487447fbcc71980ff4d7431c936d7b607"
   }
 }
