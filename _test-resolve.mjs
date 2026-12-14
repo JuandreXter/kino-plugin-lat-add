@@ -152,7 +152,7 @@ if (rep) {
   ok(rep.lang === "es-CO", "el reporte lleva el idioma", rep.lang);
   ok(typeof rep.streams === "number" && rep.streams > 0, "el reporte lleva las copias", rep.streams);
   ok(typeof rep.ms === "number" && rep.ms >= 0, "el reporte lleva los ms", rep.ms);
-  ok(rep.version === "2.8.0", "el reporte lleva la versión del plugin", rep.version);
+  ok(rep.version === "2.8.1", "el reporte lleva la versión del plugin", rep.version);
   ok(rep.app === "0.9.96", "el reporte lleva la versión de Kino", rep.app);
   ok(rep.device === "phone", "el reporte lleva el aparato", rep.device);
   // El worker guarda `logs` como arreglo y descarta una cadena: un join("\n") no se vería nunca.

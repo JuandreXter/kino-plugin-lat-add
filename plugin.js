@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.8.0";
+const VERSION = "2.8.1";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
@@ -1680,6 +1680,12 @@ const MOTIVOS_CANAL = {
   sin_medir: "sin medir",
 };
 
+// The verdicts that mean the file behind a copy is not the film the catalogue announced. They are
+// the link service's own words, so a copy it refused with one of these is never handed to the
+// player directly: that would put the rejected link on screen, which is exactly how a clip sold
+// as a feature reaches somebody's evening.
+const NO_ES_PELICULA = new Set(["tipo", "contenido", "corto", "tamano", "pequeno"]);
+
 /**
  * The service names its refusals in short words; a log line has to say what a person can act on.
  * Anything unrecognised is passed through untouched rather than hidden behind a generic label.
@@ -1860,9 +1866,10 @@ async function resolveInterno(ref) {
     }));
 
     copies[0].url = await honestUrl(copies[0].url, copies[0].stream);
-    // The addon's own address for that copy, kept before any rewrite: it is what the Stremio addon
-    // hands its player, and it stays on the list as the last thing to try.
-    const crudo = entradas[0].url;
+    // The addon's own address for that copy, taken after the measurement: what the player gets
+    // when the link service is out of reach is the link that was checked, never the one it
+    // replaced -- a copy gets re-pointed precisely because the first host did not have the film.
+    const crudo = copies[0].url;
     for (let i = 1; i < copies.length; i++) {
       if (!esRutaAlterna(copies[i].url)) copies[i].url = realMediaUrl(copies[i].url);
     }
@@ -1952,9 +1959,13 @@ async function resolveInterno(ref) {
     for (let i = 0; i < out.length && i < direcciones.length; i++) out[i].url = direcciones[i];
   }
 
-  // The address the Stremio addon itself hands over, untouched, as the last copy: whatever the
-  // link service decided, the player ends up with the link that plays there.
-  if (crudo && !out.some((o) => o.url === crudo)) {
+  // The address the Stremio addon itself hands over, as the last copy -- unless the link service
+  // already measured it and refused it, in which case the service's verdict stands and the player
+  // stops on a copy it could not play rather than on the link that was rejected. When the service
+  // did not answer at all there is no verdict to respect, and the origin link is what keeps the
+  // title from becoming an error.
+  const rechazado = !!dir && NO_ES_PELICULA.has(String((dir && dir.motivo) || ""));
+  if (crudo && !rechazado && !out.some((o) => o.url === crudo)) {
     out.push({
       url: crudo,
       want: out[0].want,
