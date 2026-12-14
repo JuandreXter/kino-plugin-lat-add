@@ -152,7 +152,7 @@ if (rep) {
   ok(rep.lang === "es-CO", "el reporte lleva el idioma", rep.lang);
   ok(typeof rep.streams === "number" && rep.streams > 0, "el reporte lleva las copias", rep.streams);
   ok(typeof rep.ms === "number" && rep.ms >= 0, "el reporte lleva los ms", rep.ms);
-  ok(rep.version === "2.8.1", "el reporte lleva la versión del plugin", rep.version);
+  ok(rep.version === "2.8.2", "el reporte lleva la versión del plugin", rep.version);
   ok(rep.app === "0.9.96", "el reporte lleva la versión de Kino", rep.app);
   ok(rep.device === "phone", "el reporte lleva el aparato", rep.device);
   // El worker guarda `logs` como arreglo y descarta una cadena: un join("\n") no se vería nunca.
@@ -182,6 +182,20 @@ if (!res.e) {
   const urls = [res.v.url].concat((res.v.alternatives || []).map((a) => a.url));
   ok(urls.some((u) => u.includes("/media/ok/")), "sin servicio el enlace del addon vuelve a ser el último recurso");
 }
+guion.link = null;
+
+// --- 4c. el servicio contestó y no tiene nada jugable --------------------------------------------
+// No es una falta: midió las copias que le mandaron y ninguna era la película. En ese caso no se
+// le da al jugador ni la copia del canal ni el enlace del addon -- se le dice que no hay nada,
+// que es lo que un título sin fuentes tiene que decir.
+guion.cuentasPedidas = [];
+guion.intentos = 0;
+guion.link = (n) => t(n, { urls: [], motivo: "identidad" });
+res = await lanza(() => mod.resolve("tt32606305"));
+ok(
+  res.e && res.e.code === "not_found",
+  "sin nada jugable el resolve se detiene en vez de entregar lo que se rechazó" + (res.e ? "" : " (dio " + (res.v && res.v.url) + ")"),
+);
 guion.link = null;
 
 // --- 5. el addon no tiene nada para este título --------------------------------------------------

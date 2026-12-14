@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "2.8.1";
+const VERSION = "2.8.2";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
@@ -1627,8 +1627,12 @@ async function pedirUnaVez(cliente, t, ref, enlaces, bytes) {
     const data = r.json();
     const urls = data && Array.isArray(data.urls) ? data.urls.filter((x) => typeof x === "string" && x) : [];
     if (!urls.length) {
-      traza("LAT-ADD canal: sin direcciones ms=" + ms);
-      return null;
+      // The service answered and holds nothing playable for this title: it measured every copy it
+      // was given and none of them was the film. That is a real answer, not a fault, so it comes
+      // back as an empty list rather than as null -- null means the service did not answer, and
+      // the two have to be told apart because only one of them deserves a fallback link.
+      traza("LAT-ADD canal: nada jugable (" + motivoCorto(data.motivo) + ") ms=" + ms);
+      return { urls: [], motivo: data.motivo || "sin_fuente", vacio: true };
     }
     traza(
       "LAT-ADD canal: " +
@@ -1678,13 +1682,17 @@ const MOTIVOS_CANAL = {
   lenta: "sin respuesta a tiempo",
   destino: "destino no permitido",
   sin_medir: "sin medir",
+  ritmo: "el peso no alcanza para la duración que dice",
+  rango: "el servidor no deja leer el archivo por trozos",
+  identidad: "es el mismo archivo que en otra obra",
+  sin_fuente: "sin fuentes jugables",
 };
 
 // The verdicts that mean the file behind a copy is not the film the catalogue announced. They are
 // the link service's own words, so a copy it refused with one of these is never handed to the
 // player directly: that would put the rejected link on screen, which is exactly how a clip sold
 // as a feature reaches somebody's evening.
-const NO_ES_PELICULA = new Set(["tipo", "contenido", "corto", "tamano", "pequeno"]);
+const NO_ES_PELICULA = new Set(["tipo", "contenido", "corto", "ritmo", "rango", "identidad", "tamano", "pequeno"]);
 
 /**
  * The service names its refusals in short words; a log line has to say what a person can act on.
@@ -1927,10 +1935,14 @@ async function resolveInterno(ref) {
   }
 
   // The account's links came back refused -- throttled (429) or dead (403: the signature expired
-  // with it) -- or the service did not answer at all. Either way the other accounts the link
-  // service holds are asked for the same title, and the first one that is not refused takes
-  // over: a new address signs fresh links, and that signature is where the quota lives.
-  if (!dir || /^estado:4\d\d/.test(String(dir.motivo || ""))) {
+  // with it) -- or the service did not answer at all, or it answered with nothing playable because
+  // every copy it was given measured as something other than the film. Either way the other
+  // accounts the link service holds are asked for the same title, and the first one that is not
+  // refused takes over: a new address signs fresh links, and that signature is where the quota
+  // lives. The empty list goes through the same walk, because a different account can put a
+  // different copy of the title on the table.
+  const vacio = !!dir && Array.isArray(dir.urls) && !dir.urls.length;
+  if (!dir || vacio || /^estado:4\d\d/.test(String(dir.motivo || ""))) {
     for (const cuenta of await cuentasAlternas(target)) {
       let otra;
       try {
@@ -1957,6 +1969,17 @@ async function resolveInterno(ref) {
   const direcciones = dir ? dir.urls : null;
   if (direcciones) {
     for (let i = 0; i < out.length && i < direcciones.length; i++) out[i].url = direcciones[i];
+  }
+
+  // Nothing playable under this title: the service measured every copy it was given and refused
+  // all of them, and the other accounts it holds had nothing else to offer. This is the answer
+  // that stops the player on a title instead of handing it the link that was just refused -- the
+  // list of copies is empty because there are no copies, not because something broke.
+  if (vacio && (!dir || !Array.isArray(dir.urls) || !dir.urls.length)) {
+    traza("LAT-ADD resolve " + target + " sin jugables (" + motivoCorto(dir && dir.motivo) + ")");
+    throw kino.error("not_found", "no playable source", {
+      userMessage: "Esta fuente ya no tiene este título.",
+    });
   }
 
   // The address the Stremio addon itself hands over, as the last copy -- unless the link service
