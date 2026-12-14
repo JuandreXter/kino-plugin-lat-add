@@ -161,6 +161,29 @@ if (rep) {
   ok(Array.isArray(rep.logs) && rep.logs.every((l) => String(l).length <= 300), "cada log cabe en los 300 caracteres del worker");
 }
 
+// --- 4b. lo que el servicio ya rechazó no se le da al reproductor ------------------------------
+// El enlace del addon se guarda como último recurso para cuando el servicio no contesta. Si el
+// servicio sí contestó, midió ese mismo enlace y dijo que no era la película, darlo igual sería
+// entregar por la puerta de atras el enlace que se acaba de rechazar.
+guion.cuentasPedidas = [];
+guion.intentos = 0;
+guion.link = (n) => t(n, { verificado: false, motivo: "corto" });
+res = await lanza(() => mod.resolve("tt32606305"));
+ok(!res.e, "con el canal rechazando por duración no reventa" + (res.e ? " (" + res.e.message + ")" : ""));
+if (!res.e) {
+  const urls = [res.v.url].concat((res.v.alternatives || []).map((a) => a.url));
+  ok(!urls.some((u) => u.includes("/media/ok/")), "el enlace que el servicio rechazó no va en las copias");
+  ok(urls.some((u) => u.includes("/v1/t/")), "la copia que sí pasó sigue yendo por el canal");
+}
+guion.link = null;
+res = await lanza(() => mod.resolve("tt32606305"));
+ok(!res.e, "sin servicio el resolve sigue corriendo" + (res.e ? " (" + res.e.message + ")" : ""));
+if (!res.e) {
+  const urls = [res.v.url].concat((res.v.alternatives || []).map((a) => a.url));
+  ok(urls.some((u) => u.includes("/media/ok/")), "sin servicio el enlace del addon vuelve a ser el último recurso");
+}
+guion.link = null;
+
 // --- 5. el addon no tiene nada para este título --------------------------------------------------
 guion.streams = [];
 guion.cuentas = [];
