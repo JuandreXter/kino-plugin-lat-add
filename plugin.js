@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "3.1.1";
+const VERSION = "3.1.2";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
@@ -422,6 +422,73 @@ function wallScreen(s, installUrl) {
   };
 }
 
+const JRLE_LATEST_URL =
+  "https://github.com/JuandreXter/kino-plugin-lat-add/releases/download/engine-v1.0.0/latest.json";
+const JRLE_FALLBACK_APK =
+  "https://github.com/JuandreXter/kino-plugin-lat-add/releases/download/engine-v1.0.0/JuanResolveLocalEngine.apk";
+const JRLE_ACK_KEY = "jrle:ackVersion";
+
+async function checkJrleUpdate() {
+  try {
+    const res = await kino.fetch(JRLE_LATEST_URL, {
+      headers: { Accept: "application/json" },
+      timeoutMs: 4000,
+    });
+    if (!res.ok) return { required: false };
+    const data = res.json();
+    const vc = Number(data && data.versionCode);
+    if (!Number.isInteger(vc) || vc <= 0) return { required: false };
+    const ack = Number(kino.storage.get(JRLE_ACK_KEY) || 0);
+    if (ack >= vc) return { required: false };
+    const apk =
+      typeof data.apk === "string" && /^https:\/\//.test(data.apk) ? data.apk : JRLE_FALLBACK_APK;
+    return { required: true, versionCode: vc, apk };
+  } catch {
+    return { required: false };
+  }
+}
+
+function updateScreen(info) {
+  const apkUrl = (info && info.apk) || JRLE_FALLBACK_APK;
+  return {
+    type: "Scaffold", key: "lat_jrle_update",
+    appBar: {
+      type: "AppBar", key: "lat_jrle_appbar", mergeWithKinoBar: true, dense: true,
+      leading: {
+        type: "IconButton", key: "lat_jrle_close", icon: "close",
+        labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true },
+      },
+    },
+    body: {
+      type: "Column", key: "lat_jrle_body", padding: { compact: 24, expanded: 48 },
+      gap: 16, crossAxisAlignment: "center",
+      children: [
+        {
+          type: "Text", key: "lat_jrle_title",
+          text: "Actualización requerida", textEn: "Update required",
+          style: "h1", textAlign: "center",
+        },
+        {
+          type: "Text", key: "lat_jrle_lead",
+          text: 'Presiona "Actualizar ahora" para descargar la ultima versión o presiona "Ya actualizé" si ya actualizaste',
+          textEn: 'Press "Update now" to download the latest version or press "I updated" if you already updated',
+          textAlign: "center", color: "secondary",
+        },
+        {
+          type: "ElevatedButton", key: "lat_jrle_dl",
+          labelText: "Actualizar ahora", labelTextEn: "Update now",
+          onPressed: { go: { url: { href: apkUrl } } },
+        },
+        {
+          type: "Button", key: "lat_jrle_ack", variant: "secondary",
+          labelText: "Ya actualizé", labelTextEn: "I updated",
+          onPressed: "jrleAck",
+        },
+      ],
+    },
+  };
+}
+
 // --- The mark, the buttons and the bar --------------------------------------
 
 function logoNode() {
@@ -649,6 +716,7 @@ export async function screen(ctx) {
     const estado = await estadoRemoto();
     if (estado.requires) return wallScreen(s, estado.url);
   }
+  if (s.jrleUpdate && s.jrleUpdate.required) return updateScreen(s.jrleUpdate);
 
   const tv = !!ctx && ctx.device === "tv";
   let active = "inicio";
@@ -767,7 +835,16 @@ export async function screenEvent(ev) {
       const estado = await estadoRemoto();
       if (estado.requires) return { state: { error: null, install: estado.url } };
     }
+    const upd = await checkJrleUpdate();
+    if (upd.required) return { state: { jrleUpdate: upd } };
     return { state: await reloadTab(tabDef(s.tab), s) };
+  }
+
+  if (name === "jrleAck") {
+    const vc = s && s.jrleUpdate && s.jrleUpdate.versionCode;
+    if (vc) kino.storage.set(JRLE_ACK_KEY, String(vc));
+    const st = await reloadTab(tabDef("inicio"), { rows: [] });
+    return { state: { ...st, jrleUpdate: null } };
   }
 
   if (name === "tab") {
