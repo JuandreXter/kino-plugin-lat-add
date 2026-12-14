@@ -14,3 +14,13 @@ activity/state.json
 # The SDK vendored as its own clone (nested .git would break the history); sdk/ is the kit in use.
 _sdk/
 node_modules/
+
+# Internal build plan. Architecture, failover and test matrix — never public.
+plan.md
+
+# The local benches: suites, fixtures and one-shot scripts stay on this machine. The public
+# repo carries the plugin, its manifest and its README — nothing that shows how it is tested.
+_test-*
+_fixtures/
+_surgery*.mjs
+.wrangler/

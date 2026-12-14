@@ -1,19 +1,18 @@
 {
   "id": "lat-add",
   "name": "LAT-ADD",
-  "version": "2.8.2",
+  "version": "3.0.0",
   "apiVersion": 35,
   "entry": "plugin.js",
-  "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas, con el servidor directo y su espejo por separado. Pantalla inmersiva con héroe grande y muro de activación beta. Requiere código beta.",
+  "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas. Pantalla inmersiva con héroe grande y muro de activación beta. Requiere código beta.",
   "author": "LAT-ADD",
   "homepage": "https://lat-add.com",
   "hosts": [
-    "lat-add.lzid.me",
-    "*.lat-add.com",
     "bot.juandrexter.workers.dev",
     "lat-add.juandrexter.workers.dev",
     "status.juandrexter.workers.dev"
   ],
+  "fetchHosts": "any",
   "streamHosts": "any",
   "capabilities": [
     "screen",
@@ -62,6 +61,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "1350801d0f7bc60a7a22f77f039cc6ef91027b77ea9ee7d5de0c22bc6c82dc6e79709b420be9e7a199a017dfdb56fa3beab975b464d69a1623ee1db702557a04"
+    "value": "67885cbe7ff8fc7faa79b1b907aa0d5556a7bfcaf85e15d5b1b27bf2aa1146b42476b6caa62b56f4d13ef7f081c320e0405fbd63f3400cf97964e5eecad16206"
   }
 }
