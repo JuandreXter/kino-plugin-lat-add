@@ -1093,7 +1093,7 @@ export async function resolve(ref) {
 
   const stream = { url: out[0].url, label: out[0].label, expiresInSeconds: out[0].expiresInSeconds };
   if (out.length > 1) stream.alternatives = out.slice(1, 9);
-  return { streams: [stream] };
+  return stream;
 }
 
 // --- The lines the log opens with -------------------------------------------
