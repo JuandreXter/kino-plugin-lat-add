@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "3.1.4";
+const VERSION = "3.1.5";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
@@ -337,10 +337,34 @@ function slideItem(item) {
 // to load is dropped by rowsFor, so the first row here is the first one that answered.
 async function loadTab(value) {
   const rows = await rowsFor(tabDef(value).rows);
-  const first = rows.length && Array.isArray(rows[0].items) ? rows[0].items : [];
+  const byKey = new Map(rows.map((r) => [r.id, r.items || []]));
+  let heroPool = [];
+  if (value === "inicio") {
+    const movies = (byKey.get("movies") || []).filter((i) => i.backdrop);
+    const series = (byKey.get("series") || []).filter((i) => i.backdrop);
+    const recent = (byKey.get("recent_movies") || []).filter((i) => i.backdrop);
+    for (let i = 0; i < 5; i++) {
+      if (movies[i]) heroPool.push(movies[i]);
+      if (series[i]) heroPool.push(series[i]);
+    }
+    if (heroPool.length < 5) heroPool = heroPool.concat(recent);
+  }
+  if (!heroPool.length && rows.length && Array.isArray(rows[0].items)) {
+    heroPool = rows[0].items.filter((i) => i.backdrop || i.poster);
+  }
+  const seenHero = new Set();
+  const hero = [];
+  for (const it of heroPool) {
+    if (!it || seenHero.has(it.id)) continue;
+    seenHero.add(it.id);
+    hero.push(slideItem(it));
+    if (hero.length >= 5) break;
+  }
+  const topMovies = (byKey.get("movies") || []).slice(0, 10).map(screenItem);
   return {
     rows: rows.map(screenRow),
-    hero: first.slice(0, 5).map(slideItem),
+    hero,
+    top10: value === "inicio" ? topMovies : [],
   };
 }
 
@@ -353,7 +377,7 @@ async function reloadTab(def, s) {
     // right there on the bar.
     traza("LAT-ADD tab load failed", def.value, e.message);
   }
-  return { view: "home", tab: def.value, rows: loaded.rows, hero: loaded.hero, loaded: true };
+  return { view: "home", tab: def.value, rows: loaded.rows, hero: loaded.hero, top10: loaded.top10 || [], loaded: true };
 }
 
 function goData(item) {
@@ -600,8 +624,8 @@ function menuView(active) {
 // A slide is a fixed-height box: the picture fills it, the scrim sits at its foot so the text
 // reads over any backdrop, and the text column rides on top of both.
 function slide(item, index, insets) {
-  const meta = [item.kind === "series" ? "Serie" : "Película"];
-  const metaEn = [item.kind === "series" ? "Series" : "Movie"];
+  const meta = [item.kind === "series" ? "Destacado · Serie" : "Destacado · Película"];
+  const metaEn = [item.kind === "series" ? "Featured · Series" : "Featured · Movie"];
   if (item.year) meta.push(String(item.year)), metaEn.push(String(item.year));
   if (typeof item.rating === "number") {
     const star = "★ " + Number(item.rating).toFixed(1);
@@ -668,11 +692,45 @@ function heroView(items, insets) {
 
 // --- The body ----------------------------------------------------------------
 
+function top10Rail(items) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const cards = items.slice(0, 10).map((item, idx) => ({
+    type: "Stack", key: "lat_top_card_" + idx, w: 160, h: 160,
+    onTap: { go: { title: goData(item) } },
+    children: [
+      ...(item.poster
+        ? [{
+            type: "Image", key: "lat_top_img_" + idx, url: item.poster,
+            w: 120, h: 160, aspect: "2:3", fit: "cover", radius: "medium",
+            alt: item.title, positioned: { right: 0, top: 0, bottom: 0 },
+          }]
+        : []),
+      {
+        type: "Text", key: "lat_top_num_" + idx, text: String(idx + 1),
+        style: "hero", bold: true, color: "primary",
+        positioned: { left: 0, bottom: 0 },
+      },
+    ],
+  }));
+  return [
+    { type: "Text", key: "lat_top_title", text: "Top 10 hoy", textEn: "Top 10 today", style: "h4", bold: true },
+    {
+      type: "SingleChildScrollView", key: "lat_top_scroll", direction: "horizontal",
+      children: [{ type: "Row", key: "lat_top_row", gap: 12, children: cards }],
+    },
+  ];
+}
+
 function latBody(s, active, insets) {
   const side = { top: 0, bottom: 0, start: 16, end: 16 };
   const rows = (s && s.rows) || [];
   const hero = active === "inicio" && s && Array.isArray(s.hero) && s.hero.length ? s.hero : null;
+  const top10 = active === "inicio" && s && Array.isArray(s.top10) && s.top10.length ? s.top10 : [];
   const below = [];
+
+  if (top10.length) {
+    below.push(...top10Rail(top10));
+  }
 
   if (!rows.length) {
     if (s && s.loaded) {
