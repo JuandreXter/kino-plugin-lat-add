@@ -10,7 +10,7 @@
 // The catalogue comes from the same door, one page at a time, so a title's metadata and its
 // streams are always the same server's word.
 
-const ROW_SIZE = 40;
+const ROW_SIZE = 60;
 // The screen keeps its rows inside `state`, and Kino refuses a state patch over 64 KB, so the
 // screen's rows are shorter than Home's and carry only what a rail draws.
 const SCREEN_ROW = 36;
@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "3.1.9";
+const VERSION = "3.1.10";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
