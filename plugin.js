@@ -13,7 +13,7 @@
 const ROW_SIZE = 60;
 // The screen keeps its rows inside `state`, and Kino refuses a state patch over 64 KB, so the
 // screen's rows are shorter than Home's and carry only what a rail draws.
-const SCREEN_ROW = 36;
+const SCREEN_ROW = 22;
 const PAGE_SIZE = 100; // Kino's "Ver más" cap, and the addon's own page size
 const MAX_SKIP = 20000;
 const DEFAULT_EXPIRY_S = 3600;
@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "3.1.10";
+const VERSION = "3.1.11";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
@@ -315,7 +315,6 @@ function insetsOf(ctx) {
 // own picture, because only those five are ever drawn.
 function screenItem(item) {
   const out = { id: item.id, ref: item.ref, title: item.title, kind: item.kind };
-  if (item.ids) out.ids = item.ids;
   if (item.poster) out.poster = item.poster;
   if (item.year) out.year = item.year;
   if (typeof item.rating === "number") out.rating = item.rating;
@@ -384,10 +383,19 @@ async function loadTab(value) {
     if (hero.length >= 5) break;
   }
   const topMovies = (byKey.get("movies") || []).slice(0, 10).map(screenItem);
+  let outRows = rows.map(screenRow);
+  const top10 = value === "inicio" ? topMovies : [];
+  // Keep total state strictly under Kino's 64 KB cap regardless of URL/title lengths.
+  while (
+    outRows.some((r) => r.items.length > 10) &&
+    JSON.stringify({ view: "home", tab: value, rows: outRows, hero, top10, loaded: true }).length > 56000
+  ) {
+    outRows = outRows.map((r) => ({ ...r, items: r.items.slice(0, Math.max(10, r.items.length - 4)) }));
+  }
   return {
-    rows: rows.map(screenRow),
+    rows: outRows,
     hero,
-    top10: value === "inicio" ? topMovies : [],
+    top10,
   };
 }
 
