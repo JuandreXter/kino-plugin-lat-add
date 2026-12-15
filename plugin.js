@@ -55,7 +55,7 @@ const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
 const PLUGIN_ID = "lat-add";
 // Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
 // pasted from a phone says at once which build produced it.
-const VERSION = "3.1.14";
+const VERSION = "3.1.15";
 
 // Every line this plugin logs is kept here as well, so a status report can carry the ones that
 // belong to its own resolve instead of sending only a number. Bounded in both directions -- line
