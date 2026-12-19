@@ -1,8 +1,8 @@
 {
   "id": "lat-add",
   "name": "latinoHQ",
-  "version": "3.2.3",
-  "apiVersion": 35,
+  "version": "3.2.4",
+  "apiVersion": 38,
   "entry": "plugin.js",
   "icon": "icon.png",
   "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas. Pantalla inmersiva con héroe grande y reporte de copias.",
@@ -34,6 +34,10 @@
     "icon": "copy"
   },
   "slot": {
+    "surfaces": [
+      "tv",
+      "phone"
+    ],
     "elements": [
       {
         "id": "copies",
@@ -88,6 +92,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "7399ff84a54a298a712d8cf4579506e63740473ec22a12cbbf7663a4f1df29715bff700bde0cfb02159743fd7ac2150d5c4e509b6904c06e63f4f0c094fd450b"
+    "value": "214ff5381b53a992bcc52cfd6645185ad3eecd24714f103aa1ce8f8165c31a38e8ddd128e8b846b659feb452831810dbc106616f671a618b41284fcc0532fd0f"
   }
 }
