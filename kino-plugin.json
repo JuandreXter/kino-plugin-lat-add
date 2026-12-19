@@ -1,7 +1,7 @@
 {
   "id": "lat-add",
   "name": "latinoHQ",
-  "version": "3.2.4",
+  "version": "3.2.5",
   "apiVersion": 38,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -51,8 +51,8 @@
   "externalResolver": {
     "package": "com.juanresolve.localengine",
     "apk": {
-      "url": "https://github.com/JuandreXter/kino-plugin-lat-add/releases/download/engine-v1.0.10/JuanResolveLocalEngine.apk",
-      "sha256": "9f3e40d9798f58a1974112c1a693ac2ec633c9fa5588642d47d7d948b3e07c8c",
+      "url": "https://github.com/JuandreXter/kino-plugin-lat-add/releases/download/engine-v1.0.11/JuanResolveLocalEngine.apk",
+      "sha256": "c086385386efa8fa63cfddb51f5c227104506f33e4704089fe025e0767dc01db",
       "label": "JuanResolve Local Engine"
     }
   },
@@ -92,6 +92,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "214ff5381b53a992bcc52cfd6645185ad3eecd24714f103aa1ce8f8165c31a38e8ddd128e8b846b659feb452831810dbc106616f671a618b41284fcc0532fd0f"
+    "value": "a04c456528e312e055a47fba61660f87ab548a6de1b2ec5528d3435819a5422174c5ba79edc6f691fa6bfbbeeaa8a35b87a3d045e146f29178a1a8853c3a6108"
   }
 }
