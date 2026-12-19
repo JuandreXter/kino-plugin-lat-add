@@ -31,39 +31,14 @@ const CATALOGS = [
   { key: "doomsday", type: "movie", id: "lat-add_doomsday", title: "Rumbo a Doomsday", genre: "peliculas" },
 ];
 
-const ITEM_ID = /^[A-Za-z0-9._~-]{1,128}$/;
-const IMDB_ID = /^tt\d{5,10}$/;
-const EPISODE_REF = /^(tt\d{5,10}):(\d{1,3}):(\d{1,5})$/;
-
-// --- Activation wall ------------------------------------------------------
-//
-// Nothing runs until a beta code has been burned. The code is issued by a Telegram bot after a
-// person approves it; this plugin only validates it and throws it away.
-//
-// The golden rule: the API burns a code on its FIRST successful validation, so the answer is
-// persisted to kino.storage in the same step and never asked for again. Re-validating on a later
-// launch would come back `already_used` and lock out someone who had already paid their turn.
-// Every startup therefore reads the local flag and only the local flag.
-//
-// Fail-closed: no answer, a 5xx, a wrong plugin_id -- all blocked. The one thing that is never
-// assumed is activation.
-//
-// The panel also holds the switch: `GET /api/plugin/<id>` says whether a code is asked for at
-// all, so the wall can be taken down without a new release. That answer is never stored either
-// -- it is asked for each time it is needed, which is what makes the switch immediate.
+const ITEM_ID = /^[A-Za-z0-9._~:-]{1,128}$/;
 
 const PLUGIN_ID = "lat-add";
-// Kept in step with kino-plugin.json's "version": it is what the startup line reports, so a log
-// pasted from a phone says at once which build produced it.
-const VERSION = "3.1.16";
+const VERSION = "3.2.0";
 
-// Every line this plugin logs is kept here as well, so a status report can carry the ones that
-// belong to its own resolve instead of sending only a number. Bounded in both directions -- line
-// count and line length -- because the worker stores them and the resolve budget pays for the
-// request that carries them. The line still reaches Kino either way.
 const TRAZAS_MAX = 100;
 const TRAZA_MAX = 300;
-const trazas = [];
+let trace = null;
 
 function traza(...args) {
   try {
@@ -71,215 +46,285 @@ function traza(...args) {
       .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
       .join(" ")
       .slice(0, TRAZA_MAX);
-    if (linea) {
-      trazas.push(linea);
-      if (trazas.length > TRAZAS_MAX) trazas.splice(0, trazas.length - TRAZAS_MAX);
-    }
-  } catch {
-    // a line that cannot be kept must still reach Kino
-  }
+    if (linea && trace && trace.length < TRAZAS_MAX) trace.push(linea);
+  } catch {}
   try {
     kino.log(...args);
   } catch {}
 }
 
-// What the resolve that just ran produced is the resolve's own answer; nothing else in the
-// plugin records it, and nothing here can learn where an address came from.
-const BETA_HOST = "https://bot.juandrexter.workers.dev";
-const BETA_KEY = "beta:activation";
-const CODE_RE = /^[A-Za-z0-9-]{10,20}$/;
-const BLOCKED_MSG = "Beta bloqueada — introduce tu código";
+// --- Status reporting (kino-status + vault) ----------------------------------
 
-// The author's API key ships sealed like the addon token: a marker in the code, the value opened
-// by Kino inside kino.fetch's header, never readable from the manifest.
-function betaApiKey() {
-  return kino.secret("betaApiKey");
-}
+const STATUS_URL = "https://status.juandrexter.workers.dev";
+const STATUS_TOKEN = "status.token";
+const STATUS_AT = "status.at";
+const STATUS_FAIL_AT = "status.failAt";
+const STATUS_FAIL_MS = 5 * 60 * 1000;
+const STATUS_TOKEN_RE = /^st_[0-9a-f]{48}$/;
 
-function readActivation() {
+function statusKeep(secret) {
   try {
-    const raw = kino.storage.get(BETA_KEY);
-    if (!raw) return null;
-    const rec = JSON.parse(raw);
-    // plugin_id is checked on read too: an activation minted for another plugin never unlocks this
-    // one, even if the record somehow landed here.
-    return rec && rec.activado === true && rec.plugin_id === PLUGIN_ID ? rec : null;
-  } catch {
-    return null;
-  }
+    let data = secret;
+    if (typeof data === "string") data = JSON.parse(data);
+    const value = data && typeof data === "object" ? String(data.statusToken || "").trim() : "";
+    if (STATUS_TOKEN_RE.test(value)) kino.storage.set(STATUS_TOKEN, value);
+  } catch {}
 }
 
-function estaActivado() {
-  return readActivation() !== null;
-}
-
-// The panel's own switch. `GET /api/plugin/<id>` answers whether a code is asked for at all, so
-// the wall can be taken down remotely without shipping a new version of the plugin. Nothing is
-// kept: the question is asked again every time the answer is needed, which is exactly what makes
-// the switch in the panel take effect on the next render. `requires_code` is the panel's own
-// field; the pair it is built from is the fallback for an answer that does not carry it.
-//
-// Fail-closed: no answer, a 5xx, a body that is not JSON -- the wall stays up. 401 (our key) and
-// 404 (the panel does not know this plugin) are faults on our side of the setup and are read as
-// "no code needed", never as a bad code.
-async function estadoRemoto() {
-  let res;
+async function statusSync() {
+  await null;
   try {
-    res = await kino.fetch(`${BETA_HOST}/api/plugin/${PLUGIN_ID}`, {
-      headers: { "X-API-Key": betaApiKey(), Accept: "application/json" },
-      timeoutMs: 6000,
-    });
+    const existing = kino.storage.get(STATUS_TOKEN);
+    const at = Number(kino.storage.get(STATUS_AT)) || 0;
+    if (existing && Date.now() - at < 12 * 3600000) return;
+    kino.storage.set(STATUS_AT, String(Date.now()));
+    if (kino.vault && typeof kino.vault.get === "function") {
+      const secret = await kino.vault.get();
+      if (secret) statusKeep(secret);
+    }
+    if (!kino.storage.get(STATUS_TOKEN)) {
+      try {
+        const sealed = kino.secret("statusToken");
+        if (STATUS_TOKEN_RE.test(String(sealed || "").trim())) {
+          kino.storage.set(STATUS_TOKEN, String(sealed).trim());
+        }
+      } catch {}
+    }
   } catch (e) {
-    traza("LAT-ADD pared: sin respuesta (" + ((e && e.message) || e) + ") -> bloqueada");
-    return { requires: true, url: null };
+    traza("status sync error " + (e && e.code ? e.code : "unknown"));
   }
-  if (res.status === 401 || res.status === 404) {
-    // Our side of the setup, not the person's: read as "no code needed", never as a bad code.
-    traza("LAT-ADD pared: configuracion " + res.status + " -> sin codigo");
-    return { requires: false, url: null };
-  }
-  if (res.status < 200 || res.status >= 300) {
-    traza("LAT-ADD pared: http " + res.status + " -> bloqueada");
-    return { requires: true, url: null };
-  }
+}
 
-  let data;
+function statusReason(lines, error) {
+  if (error && error.code === "not_found") return "no_title";
+  if (error && error.code === "timeout") return "timeout";
+  const has = (t) => lines.some((l) => l.indexOf(t) >= 0);
+  if (has("fuentes=0")) return "no_sources";
+  return "error";
+}
+
+async function statusReport(ref, started, out, error) {
+  await null;
   try {
-    data = res.json();
-  } catch {
-    traza("LAT-ADD pared: respuesta ilegible -> bloqueada");
-    return { requires: true, url: null };
-  }
-  if (!data || typeof data !== "object") {
-    traza("LAT-ADD pared: cuerpo raro -> bloqueada");
-    return { requires: true, url: null };
-  }
-
-  // `requires_code` is the panel's own answer. An answer without it is an answer we did not
-  // expect, so it fails closed: the pair it is built from is only a fallback for a panel that
-  // states its mode but not the field.
-  let requires;
-  if (typeof data.requires_code === "boolean") requires = data.requires_code;
-  else if (data.access_mode === "open") requires = false;
-  else if (data.access_mode === "beta") requires = data.active !== false;
-  else requires = true;
-  const url =
-    typeof data.install_url === "string" && /^https:\/\//.test(data.install_url)
-      ? data.install_url
-      : null;
-  traza("LAT-ADD pared: requiere codigo=" + requires + (url ? " con enlace" : ""));
-  return { requires, url };
-}
-
-/** Is the wall up for this person right now? Local activation first, the panel's switch second. */
-async function requiereCodigo() {
-  if (estaActivado()) return false;
-  return (await estadoRemoto()).requires;
-}
-
-/** Every capability calls this first. */
-async function requireBeta() {
-  if (estaActivado()) return;
-  if (!(await estadoRemoto()).requires) return; // the panel has the plugin open: no code
-  traza("LAT-ADD beta: bloqueada, falta codigo");
-  throw kino.error("auth_required", "beta blocked", { userMessage: BLOCKED_MSG });
-}
-
-// --- The one network call ---------------------------------------------------
-
-/**
- * Validate a code against the bot. Only ever called when the person types one: this is the single
- * moment a code can burn, and a second call with the same code returns `already_used`.
- */
-async function canjearCodigo(codigo) {
-  const clean = String(codigo || "").trim();
-  if (!clean) return { ok: false, motivo: "vacio" };
-  // Client-side first: an empty or malformed code must never reach the server (missing_code).
-  if (!CODE_RE.test(clean)) return { ok: false, motivo: "formato" };
-
-  const url = `${BETA_HOST}/api/token/validate?code=${encodeURIComponent(clean)}`;
-  let res;
-  try {
-    res = await kino.fetch(url, {
-      headers: { "X-API-Key": betaApiKey(), Accept: "application/json" },
-      timeoutMs: 15000,
+    const lines = trace || [];
+    trace = null;
+    let token = kino.storage.get(STATUS_TOKEN);
+    if (!token) {
+      await statusSync();
+      token = kino.storage.get(STATUS_TOKEN);
+    }
+    if (!token || !STATUS_TOKEN_RE.test(token)) return;
+    if (Date.now() - (Number(kino.storage.get(STATUS_FAIL_AT)) || 0) < STATUS_FAIL_MS) return;
+    const ms = Date.now() - started;
+    const left = 19000 - ms;
+    if (left < 1000) return;
+    const slim = lines.slice(-30).map((l) => String(l).slice(0, 160));
+    let streams = 0;
+    if (out) {
+      if (out.external && out.external.ref && out.external.ref.charAt(0) === "[") {
+        try { streams = JSON.parse(out.external.ref).length; } catch { streams = 1; }
+      } else {
+        streams = 1 + ((out.alternatives && out.alternatives.length) || 0);
+      }
+    }
+    const r = await kino.fetch(STATUS_URL + "/api/report", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: {
+        json: {
+          ok: !error,
+          reason: error ? statusReason(lines, error) : "",
+          ms,
+          ref: String(ref || "").slice(0, 120),
+          streams,
+          error: error ? String((error.code ? error.code + ": " : "") + (error.message || "")).slice(0, 300) : "",
+          version: VERSION,
+          app: String(kino.appVersion || "").slice(0, 20),
+          device: String(kino.device || "").slice(0, 10),
+          logs: slim,
+        },
+      },
+      timeoutMs: Math.min(2000, left),
     });
-  } catch {
-    // No answer at all: blocked, with the retry the button already offers. Never activated.
-    return { ok: false, motivo: "red" };
+    if (r.status === 401) {
+      kino.storage.remove(STATUS_TOKEN);
+      kino.storage.remove(STATUS_AT);
+    }
+    kino.storage.remove(STATUS_FAIL_AT);
+  } catch (e) {
+    try { kino.storage.set(STATUS_FAIL_AT, String(Date.now())); } catch {}
+    traza("status report error " + (e && e.code ? e.code : "unknown"));
   }
+}
 
-  // 401 is OUR configuration being wrong, not the person's code: it is reported as a setup fault
-  // and never shown as "Código inválido."
-  if (res.status === 401) return { ok: false, motivo: "config" };
-  if (res.status === 400) return { ok: false, motivo: "vacio" };
-  if (res.status >= 500) return { ok: false, motivo: "red" };
-
-  let data;
+function statusSend(ref, started, out, error) {
   try {
-    data = res.json();
-  } catch {
-    return { ok: false, motivo: "red" };
+    const p = statusReport(ref, started, out, error);
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  } catch {}
+}
+
+// --- Copy reporting (playerSlot + panel) -------------------------------------
+
+const JR_PANEL = "jr.copies";
+const JR_TITLES = "jr.titles";
+const JR_DEVICE = "jr.dev";
+const JR_CODE = "jr.code";
+const COPY_REASONS = [
+  { value: "ads", label: "Anuncios" },
+  { value: "wrong", label: "Copia incorrecta" },
+  { value: "subs", label: "Subtítulos molestos" },
+  { value: "audio", label: "Audio en otro idioma" },
+  { value: "broken", label: "No carga o se corta" },
+  { value: "other", label: "Otra" },
+];
+
+function fnv(text, seed) {
+  let h = seed >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
   }
-  if (!data || typeof data !== "object") return { ok: false, motivo: "red" };
-
-  if (data.valid !== true) return { ok: false, motivo: String(data.reason || "not_found") };
-
-  // The server names which plugin the code was minted for; a code for another plugin is refused
-  // even though it validated.
-  if (data.plugin_id !== PLUGIN_ID) return { ok: false, motivo: "otro_plugin" };
-
-  // The burn and the persist are the same step -- there is no window in which a valid code has
-  // been spent without being recorded.
-  kino.storage.set(
-    BETA_KEY,
-    JSON.stringify({
-      activado: true,
-      plugin_id: PLUGIN_ID,
-      user_id: data.user_id ?? null,
-      username: data.username ?? null,
-      codigo: data.code ?? clean,
-      activado_en: Date.now(),
-    }),
-  );
-  return { ok: true };
+  return h >>> 0;
 }
 
-/**
- * The same answer, plus one line for the Registro: the outcome and the reason, never the code
- * itself -- a code in a log is a code anyone reading the log can spend.
- */
-async function validarCodigo(codigo) {
-  const r = await canjearCodigo(codigo);
-  traza("LAT-ADD codigo: " + (r.ok ? "activado" : "rechazado (" + r.motivo + ")"));
-  return r;
+function hex8(n) {
+  let s = (n >>> 0).toString(16);
+  while (s.length < 8) s = "0" + s;
+  return s;
 }
 
-const MOTIVOS = {
-  formato: "Código inválido.",
-  vacio: "Código inválido.",
-  not_found: "Código inválido.",
-  already_used: "Este código ya fue usado.",
-  otro_plugin: "Este código es para otro plugin.",
-  red: "Sin conexión. Inténtalo de nuevo.",
-  config: "Error de configuración del plugin. Avisa al autor.",
-};
+function copyId(url) {
+  const raw = String(url || "");
+  const q = raw.indexOf("?");
+  const clean = q < 0 ? raw : raw.slice(0, q);
+  return hex8(fnv(clean, 2166136261)) + hex8(fnv(clean, 2654435761));
+}
 
-// --- The screen: Kinora's architecture -------------------------------------
-//
-// The screen is the plugin. The wall and the cinema both live here, `settings` is gone from
-// the manifest, and `screen` draws what `state` holds: everything in it is loaded by `open` --
-// the reserved first event. The code is read from the form when Continuar is pressed, and only
-// then is the validation API called. The only other question `screen` asks is the panel's, and
-// only while there is no local activation to answer for the person.
-//
-// The bones are Kinora's: a wall under Kino's own bar, and a home that is one scroll under a
-// floating pill on a phone, or Kino's bar carrying the wordmark and the tabs on a TV. The
-// hero is a stack of fixed-height slides -- picture, scrim, text -- not a banner.
+function jrDevice() {
+  let raw = "";
+  try { raw = String(kino.storage.get(JR_DEVICE) || ""); } catch { raw = ""; }
+  if (!raw) {
+    for (let i = 0; i < 20; i += 1) raw += Math.floor(Math.random() * 16).toString(16);
+    try { kino.storage.set(JR_DEVICE, raw); } catch {}
+  }
+  return hex8(fnv(raw, 2166136261)) + hex8(fnv(raw, 2246822507));
+}
 
-const WALL_TITULO = "Plugin en beta";
-const WALL_TEXTO = "Este plugin requiere un código beta para usarse";
-const WALL_ERROR = "Código inválido.";
+function jrCode() {
+  try {
+    const value = kino.storage.get(JR_CODE);
+    return typeof value === "string" ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberTitleMeta(items) {
+  if (!Array.isArray(items) || !items.length) return;
+  try {
+    const map = JSON.parse(kino.storage.get(JR_TITLES) || "{}") || {};
+    for (const it of items) {
+      if (!it || !it.id) continue;
+      map[it.id] = {
+        kind: it.kind || "movie",
+        title: String(it.title || "").slice(0, 120),
+        year: it.year ? String(it.year).slice(0, 4) : "",
+      };
+    }
+    const keys = Object.keys(map);
+    if (keys.length > 120) {
+      for (const k of keys.slice(0, keys.length - 100)) delete map[k];
+    }
+    kino.storage.set(JR_TITLES, JSON.stringify(map));
+  } catch {}
+}
+
+function metaForRef(ref) {
+  const clean = String(ref || "").trim();
+  const m = /^(.*):(\d+):(\d+)$/.exec(clean);
+  const base = m ? m[1] : clean;
+  let stored = {};
+  try {
+    const map = JSON.parse(kino.storage.get(JR_TITLES) || "{}") || {};
+    stored = map[base] || {};
+  } catch {}
+  return {
+    kind: m ? "series" : (stored.kind || "movie"),
+    title: stored.title || "",
+    year: stored.year || "",
+    season: m ? m[2] : "",
+    episode: m ? m[3] : "",
+  };
+}
+
+function panelTitleKey(meta) {
+  if (!meta) return "";
+  const title = String(meta.title || "").trim().toLowerCase();
+  if (!title) return "";
+  return [
+    String(meta.kind || ""),
+    title,
+    String(meta.year || ""),
+    String(meta.season || ""),
+    String(meta.episode || ""),
+  ].join("|");
+}
+
+function jrPanelSave(ref, copies) {
+  if (!ref || !copies || !copies.length) return;
+  const slim = copies.slice(0, 12).map((c) => ({ id: c.id, label: String(c.label || "") }));
+  let doc = null;
+  try { doc = JSON.parse(kino.storage.get(JR_PANEL) || "null"); } catch { doc = null; }
+  if (!doc || doc.v !== 2 || !doc.map || typeof doc.map !== "object") doc = { v: 2, map: {} };
+  const meta = metaForRef(ref);
+  doc.last = { ref, at: Date.now(), copies: slim, meta };
+  const key = panelTitleKey(meta);
+  if (key) doc.map[key] = { at: Date.now(), copies: slim };
+  const keys = Object.keys(doc.map);
+  if (keys.length > 20) {
+    keys.sort((a, b) => Number(doc.map[a].at || 0) - Number(doc.map[b].at || 0));
+    for (let i = 0; i < keys.length - 20; i += 1) delete doc.map[keys[i]];
+  }
+  try { kino.storage.set(JR_PANEL, JSON.stringify(doc)); } catch {}
+}
+
+function jrPanelLoad(context) {
+  let doc = null;
+  try { doc = JSON.parse(kino.storage.get(JR_PANEL) || "null"); } catch { return null; }
+  if (!doc) return null;
+  if (doc.v !== 2) {
+    return Array.isArray(doc.copies) && Date.now() - Number(doc.at || 0) < 12 * 3600 * 1000 ? doc.copies : null;
+  }
+  const key = panelTitleKey(context);
+  const hit = key && doc.map ? doc.map[key] : null;
+  if (hit && Array.isArray(hit.copies) && hit.copies.length && Date.now() - Number(hit.at || 0) < 12 * 3600 * 1000) {
+    return hit.copies;
+  }
+  const last = doc.last;
+  if (!last || !Array.isArray(last.copies) || !last.copies.length) return null;
+  const ref = context && context.ref ? String(context.ref) : "";
+  if (ref && last.ref === ref) return last.copies;
+  if (Date.now() - Number(last.at || 0) > 12 * 3600 * 1000) return null;
+  if (key) {
+    doc.map[key] = { at: Date.now(), copies: last.copies };
+    try { kino.storage.set(JR_PANEL, JSON.stringify(doc)); } catch {}
+  }
+  return last.copies;
+}
+
+function panelCopy(context, list) {
+  if (!list || !list.length) return null;
+  const label = context && context.playing && context.playing.label ? String(context.playing.label).trim() : "";
+  if (label) {
+    const exact = list.find((c) => c.label === label);
+    if (exact) return exact;
+    const low = label.toLowerCase();
+    const partial = list.find((c) => c.label.toLowerCase().includes(low) || low.includes(c.label.toLowerCase()));
+    if (partial) return partial;
+  }
+  return list[0];
+}
 
 // The hero's legibility scrim and the pill's mark, carried as data URLs: the screen asks the
 // network for nothing but the catalogue. `node img/gen.mjs` rewrites both from img/*.png.
@@ -415,68 +460,6 @@ async function reloadTab(def, s) {
 
 function goData(item) {
   return { ref: item.ref, id: item.id, kind: item.kind, title: item.title };
-}
-
-// --- The wall ----------------------------------------------------------------
-
-function wallScreen(s, installUrl) {
-  const error = s && s.error;
-  const children = [
-    {
-      type: "Text", key: "lat_act_title", text: WALL_TITULO, textEn: "Plugin in beta",
-      style: "h1", textAlign: "center",
-    },
-    {
-      type: "Text", key: "lat_act_lead", text: WALL_TEXTO,
-      textEn: "This plugin needs a beta code to be used",
-      textAlign: "center", color: "secondary",
-    },
-    {
-      type: "Form", key: "lat_beta_form", onSubmitted: "betaContinue",
-      children: [
-        {
-          type: "TextField", key: "betaCode",
-          labelText: "Código de beta", labelTextEn: "Beta code", obscureText: true,
-        },
-        {
-          type: "ElevatedButton", key: "lat_beta_send",
-          labelText: "Continuar", labelTextEn: "Continue", submit: true,
-        },
-      ],
-    },
-  ];
-  if (error) {
-    children.push({ type: "Text", key: "lat_act_error", text: String(error), color: "error", textAlign: "center" });
-  }
-  // The panel's install URL, when it has one: the same line the bot's DM sends, kept as a link.
-  const url = installUrl || (s && s.install) || null;
-  if (url) {
-    children.push({
-      type: "Text", key: "lat_act_install_line",
-      text: "Coloca esta URL en Kino para instalar: " + url,
-      textEn: "Put this URL in Kino to install: " + url,
-      style: "caption", color: "muted", textAlign: "center",
-    });
-    children.push({
-      type: "Button", key: "lat_act_install", variant: "secondary",
-      labelText: "Abrir URL de instalación", labelTextEn: "Open install URL",
-      onPressed: { go: { url: { href: url } } },
-    });
-  }
-  return {
-    type: "Scaffold", key: "lat_activation",
-    appBar: {
-      type: "AppBar", key: "lat_act_appbar", mergeWithKinoBar: true, dense: true,
-      leading: {
-        type: "IconButton", key: "lat_act_close", icon: "close",
-        labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true },
-      },
-    },
-    body: {
-      type: "Column", key: "lat_act_body", padding: { compact: 24, expanded: 48 },
-      gap: 16, crossAxisAlignment: "center", children,
-    },
-  };
 }
 
 const JRLE_LATEST_URL =
@@ -806,15 +789,8 @@ function latBody(s, active, insets) {
 // --- screen ------------------------------------------------------------------
 
 export async function screen(ctx) {
-  await null; // a throw before the first await cannot be caught by our caller
+  await null;
   const s = (ctx && ctx.state) || {};
-
-  // The wall is decided here, at this very moment: the local flag first, and only when there is
-  // no flag does the panel get asked whether it wants a code at all.
-  if (!estaActivado()) {
-    const estado = await estadoRemoto();
-    if (estado.requires) return wallScreen(s, estado.url);
-  }
   if (s.jrleUpdate && s.jrleUpdate.required) return updateScreen(s.jrleUpdate);
 
   const tv = !!ctx && ctx.device === "tv";
@@ -906,34 +882,8 @@ export async function screenEvent(ev) {
     }
   }
 
-  // The wall's Continuar. The code is read from the form here and spent here, and the API is
-  // called here and nowhere else.
-  if (name === "betaContinue") {
-    if (estaActivado()) {
-      return { state: { view: "home", tab: "inicio" }, toast: "Ya está activado.", toastEn: "Already activated." };
-    }
-    let codeValue = value;
-    if (codeValue && typeof codeValue === "object") codeValue = codeValue.betaCode;
-    const codigo = String(codeValue || "").trim();
-    const r = await validarCodigo(codigo);
-    if (!r.ok) return { state: { error: MOTIVOS[r.motivo] || WALL_ERROR } };
-    // The flag was written by validarCodigo on the way out, so this same answer can open the
-    // cinema with the catalogue already in it.
-    const st = await reloadTab(tabDef("inicio"), { rows: [] });
-    return {
-      state: { ...st, error: null },
-      toast: ev && ev.lang === "en" ? "Beta activated." : "Beta activada.",
-      toastEn: "Beta activated.",
-    };
-  }
-
-  // The reserved first event: everything the screen draws is loaded here. The panel is asked
-  // first, so a wall that is up costs nothing but the wall: no catalogue is fetched behind it.
   if (name === "open") {
-    if (!estaActivado()) {
-      const estado = await estadoRemoto();
-      if (estado.requires) return { state: { error: null, install: estado.url } };
-    }
+    statusSync().catch(() => {});
     const upd = await checkJrleUpdate();
     if (upd.required) return { state: { jrleUpdate: upd } };
     return { state: await reloadTab(tabDef(s.tab), s) };
@@ -963,7 +913,6 @@ export async function screenEvent(ev) {
   if (name === "open_search") return { state: { view: "search" } };
 
   if (name === "search") {
-    if (await requiereCodigo()) return null;
     const q = String(typeof value === "string" ? value : (value && value.q) || "").trim();
     if (!q) return null;
     let items = [];
@@ -1002,9 +951,17 @@ const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
  * One call to the door. `timeoutMs` is always set, because Kino's own default would let a dead
  * server hold a resolve for as long as it likes.
  */
-async function puerta(path, timeoutMs) {
+async function puerta(path, timeoutMs, opts = {}) {
+  const headers = {
+    Accept: "application/json",
+    "User-Agent": UA,
+    "X-Proxy-Token": kino.secret("proxyToken"),
+    ...(opts.headers || {}),
+  };
   const r = await kino.fetch(PUERTA + path, {
-    headers: { Accept: "application/json", "User-Agent": UA },
+    method: opts.method || "GET",
+    headers,
+    body: opts.body,
     timeoutMs: timeoutMs || 12000,
   });
   if (r.status === 404) throw kino.error("not_found", "puerta 404: " + path);
@@ -1041,7 +998,10 @@ function itemDe(bruto) {
   if (resumen) item.overview = resumen;
   const original = linea(bruto.originalTitle, 200);
   if (original) item.originalTitle = original;
-  const anio = linea(bruto.year, 4);
+  const anio =
+    typeof bruto.year === "number" && Number.isFinite(bruto.year)
+      ? String(Math.trunc(bruto.year)).slice(0, 4)
+      : linea(bruto.year, 4);
   if (anio) item.year = anio;
   if (typeof bruto.rating === "number" && bruto.rating > 0 && bruto.rating <= 10) item.rating = bruto.rating;
   if (bruto.ids && typeof bruto.ids === "object") {
@@ -1057,15 +1017,15 @@ function itemDe(bruto) {
 // person asked to see and the plugin never holds more than a page.
 async function paginaDe(cat, skip) {
   const q =
-    "/v1/catalog?t=" + encodeURIComponent(kino.secret("proxyToken")) +
-    "&id=" + encodeURIComponent(cat.id) +
+    "/v1/catalog?id=" + encodeURIComponent(cat.id) +
     (skip ? "&skip=" + skip : "");
-  return listaDe(await puerta(q, 15000)).map(itemDe).filter(Boolean);
+  const items = listaDe(await puerta(q, 15000)).map(itemDe).filter(Boolean);
+  rememberTitleMeta(items);
+  return items;
 }
 
 export async function home() {
-  await null; // a throw before the first await cannot be caught by our caller
-  await requireBeta();
+  await null;
   return rowsFor(CATALOGS.map((c) => c.key));
 }
 
@@ -1124,8 +1084,7 @@ async function heroBanner() {
 }
 
 export async function section({ tab }) {
-  await null; // a throw before the first await cannot be caught by our caller
-  await requireBeta();
+  await null;
   const def = SECTION_TABS.find((t) => t.id === tab) || SECTION_TABS[0];
   const [hero, rows] = await Promise.all([heroBanner(), rowsFor(def.rows)]);
   return {
@@ -1141,12 +1100,12 @@ export async function section({ tab }) {
 // under a title another language does not share.
 async function buscar(text, hints) {
   const q =
-    "/v1/catalog?t=" + encodeURIComponent(kino.secret("proxyToken")) +
-    "&search=" + encodeURIComponent(String(text).slice(0, 80)) +
+    "/v1/catalog?search=" + encodeURIComponent(String(text).slice(0, 80)) +
     (hints && hints.type === "series" ? "&type=series" : hints && hints.type === "movie" ? "&type=movie" : "");
   let found = [];
   try {
     found = listaDe(await puerta(q, 15000)).map(itemDe).filter(Boolean);
+    rememberTitleMeta(found);
   } catch (e) {
     traza("LAT-ADD search failed", e.message);
   }
@@ -1155,8 +1114,7 @@ async function buscar(text, hints) {
 }
 
 export async function search(query) {
-  await null; // a throw before the first await cannot be caught by our caller
-  await requireBeta();
+  await null;
   const text = String(query.q || "").trim();
   if (!text) return [];
   return buscar(text, {
@@ -1167,14 +1125,14 @@ export async function search(query) {
 
 export async function browse(ref, cursor) {
   await null;
-  await requireBeta();
   const cat = CATALOGS.find((c) => c.key === ref);
   if (!cat) throw kino.error("not_found", "esa fila ya no existe");
   const skip = cursor === null || cursor === undefined ? 0 : Number(cursor);
   if (!Number.isInteger(skip) || skip < 0 || skip > MAX_SKIP) throw kino.error("not_found", "página inválida");
-  const items = (await paginaDe(cat, skip)).slice(0, PAGE_SIZE);
-  // The door never says how many titles it holds: page until it answers empty.
-  return { items, next: items.length ? String(skip + items.length) : undefined };
+  const raw = await paginaDe(cat, skip);
+  const items = raw.slice(0, PAGE_SIZE);
+  const next = raw.length >= PAGE_SIZE ? String(skip + items.length) : undefined;
+  return next ? { items, next } : { items };
 }
 
 function airDate(released) {
@@ -1184,13 +1142,9 @@ function airDate(released) {
 
 export async function episodes(ref) {
   await null;
-  await requireBeta();
   const id = String(ref || "").trim();
-  if (!IMDB_ID.test(id)) throw kino.error("not_found", "id inválido");
-  const data = await puerta(
-    "/v1/catalog?t=" + encodeURIComponent(kino.secret("proxyToken")) + "&meta=" + encodeURIComponent(id),
-    15000,
-  );
+  if (!ITEM_ID.test(id)) throw kino.error("not_found", "id inválido");
+  const data = await puerta("/v1/catalog?meta=" + encodeURIComponent(id), 15000);
   const meta = data && data.series && typeof data.series === "object" ? data.series : {};
   const videos = Array.isArray(data && data.episodes) ? data.episodes : [];
   const salida = [];
@@ -1231,17 +1185,17 @@ export async function episodes(ref) {
  * never written here. A title the door has nothing for comes back as an empty list, and an empty
  * list is a sentence the person can read, not an error.
  */
-export async function resolve(ref) {
-  await requireBeta();
+async function resolveStream(ref) {
   const target = String(ref || "").trim();
-  if (!target) throw kino.error("not_found", "ref vacío");
+  if (!target || !ITEM_ID.test(target)) throw kino.error("not_found", "ref inválido");
 
   const t0 = Date.now();
   let data;
   try {
-    data = await puerta("/v1/resolve?t=" + encodeURIComponent(kino.secret("proxyToken")) + "&k=" + encodeURIComponent(target), 20000);
+    data = await puerta("/v1/resolve?k=" + encodeURIComponent(target), 20000);
   } catch (e) {
     traza("LAT-ADD resolve " + target + ": " + ((e && (e.code || e.message)) || e) + " ms=" + (Date.now() - t0));
+    if (e && e.code === "not_found") throw e;
     throw kino.error("unavailable", "Sin conexión con el servidor. Inténtalo de nuevo.");
   }
 
@@ -1259,13 +1213,14 @@ export async function resolve(ref) {
     if (out.length >= 9) break;
   }
 
-  traza(
-    "LAT-ADD resolve " + target +
-      " fuentes=" + out.length +
-      " ms=" + (Date.now() - t0),
-  );
+  traza("LAT-ADD resolve " + target + " fuentes=" + out.length + " ms=" + (Date.now() - t0));
 
-  if (!out.length) throw kino.error("unavailable", "Esta fuente ya no tiene este título.");
+  if (!out.length) throw kino.error("not_found", "Esta fuente ya no tiene este título.");
+
+  jrPanelSave(
+    target,
+    out.map((item) => ({ id: copyId(item.url), label: item.label }))
+  );
 
   const packed = [];
   for (const item of out) {
@@ -1291,26 +1246,152 @@ export async function resolve(ref) {
   return stream;
 }
 
-// --- The lines the log opens with -------------------------------------------
-//
-// Three lines per run, and nothing in them anyone could spend: which build, which Kino, whether
-// each sealed name is declared -- a marker exists or it does not, the value itself never being
-// visible to this code -- and whether the link service is answering from here. Every line
-// that follows can be measured against these.
-
-function estadoSello(nombre) {
+export async function resolve(ref) {
+  const started = Date.now();
+  trace = [];
+  let out;
   try {
-    return kino.secret(nombre) ? "marcador" : "vacio";
-  } catch {
-    return "falta";
+    out = await resolveStream(ref);
+  } catch (e) {
+    statusSend(ref, started, null, e);
+    throw e;
   }
+  statusSend(ref, started, out, null);
+  return out;
+}
+
+// --- Player Slot & Panel ("Copias") ------------------------------------------
+
+let panelContext = null;
+
+async function copiesGet(ids, code) {
+  let q = "/copies?";
+  if (ids && ids.length) q += "c=" + ids.join(",");
+  if (code) q += (q.endsWith("?") ? "" : "&") + "code=" + encodeURIComponent(code);
+  try {
+    return await puerta(q, 2500);
+  } catch {
+    return null;
+  }
+}
+
+async function copiesReport(copy, reason) {
+  if (!/^[0-9a-f]{8,32}$/.test(String(copy || ""))) return null;
+  const body = { copy, reason, device: jrDevice() };
+  const code = jrCode();
+  if (code) body.code = code;
+  try {
+    return await puerta("/copies/report", 6000, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: { json: body },
+    });
+  } catch {
+    return null;
+  }
+}
+
+function panelCopyText(copy) {
+  if (!copy) return "No hay datos de la copia actual.";
+  const id = String(copy.id || "").toUpperCase();
+  return "ID " + id + (copy.label ? " · " + copy.label : "");
+}
+
+function panelReportsText(state, alt) {
+  if (!state) return alt > 0 ? "Alternativas: " + alt : "Única copia disponible";
+  const n = Number(state.n) || 0;
+  if (state.flagged) return "Copia marcada · " + n + " reporte(s)";
+  return "Reportes: " + n + " de 3";
+}
+
+export async function playerSlot(context) {
+  return {
+    items: [{ id: "copies", label: "Copias", icon: "copy" }],
+    refreshMs: 60000,
+  };
+}
+
+export async function playerSlotAction({ id }) {
+  if (id === "copies") return { openPanel: true };
+  return {};
+}
+
+export async function panel(context) {
+  panelContext = context || null;
+  const list = jrPanelLoad(context);
+  const copy = panelCopy(context, list);
+  const alt = list && list.length > 1 ? list.length - 1 : 0;
+  const code = jrCode();
+  let res = null;
+  try { res = await copiesGet(copy ? [copy.id] : [], code); } catch { res = null; }
+  const state = copy && res && res.copies ? res.copies[copy.id] : null;
+  const staff = !!(res && res.staff === true);
+  const codeText = !code ? "Sin código" : (staff ? "Código activo" : "Código no válido");
+  return {
+    title: "Reporte de copias",
+    accent: "#6B5BFF",
+    elements: [
+      { type: "section", title: "Copia actual", text: "La copia que se reproduce ahora mismo." },
+      { type: "status", key: "copy_status", text: panelCopyText(copy) },
+      { type: "status", key: "alt_status", text: alt > 0 ? alt + " copia(s) alternativa(s) disponibles" : "Es la única copia disponible" },
+      { type: "status", key: "report_status", text: panelReportsText(state, alt) },
+      { type: "select", key: "reason", label: "Motivo del reporte", options: COPY_REASONS, hint: "Con 3 reportes la copia se usa solo si no hay otra." },
+      { type: "button", key: "report", label: "Reportar copia", confirm: "¿Reportar la copia que se reproduce?" },
+      { type: "section", title: "Ajustes", text: "Acerca de y versión" },
+      { type: "text", text: "latinoHQ v" + VERSION + "." },
+      { type: "text-input", key: "code", label: "Código secreto", hint: "Código de moderación opcional.", placeholder: "Código" },
+      { type: "button", key: "save_code", label: "Guardar código" },
+      { type: "status", key: "code_status", text: codeText },
+    ],
+  };
+}
+
+export async function panelAction(event, ctx) {
+  const key = String((event && event.key) || "");
+  const values = (event && event.values) || {};
+  const context = ctx || panelContext || {};
+  const list = jrPanelLoad(context);
+  const copy = panelCopy(context, list);
+
+  if (key === "report") {
+    if (!copy) return { message: "No se pudo leer la copia actual." };
+    const reason = String(values.reason || "");
+    if (!COPY_REASONS.some((r) => r.value === reason)) {
+      return { message: "Elige un motivo del reporte." };
+    }
+    const res = await copiesReport(copy.id, reason);
+    if (!res || res.ok !== true) return { message: "No se pudo enviar el reporte. Revisa la conexión." };
+    const flagAt = Number(res.flagAt) || 3;
+    const count = Number(res.count) || 0;
+    const text = res.flagged ? "Copia marcada · " + count + " reporte(s)" : "Reportes: " + count + " de " + flagAt;
+    if (res.flagged) {
+      try { kino.storage.remove(JR_PANEL); } catch {}
+    }
+    const other = !!(list && list.length > 1);
+    let message = res.instant ? "Copia marcada al instante." : (res.flagged ? "Copia marcada." : "Reporte enviado.");
+    if (res.flagged && other) message += " Al abrir el título otra vez se usa la segunda copia.";
+    return {
+      message,
+      patch: { report_status: { type: "status", text } },
+    };
+  }
+
+  if (key === "save_code") {
+    const code = String(values.code || "").trim();
+    if (!code) return { message: "Escribe un código." };
+    const res = await copiesGet([], code);
+    if (res && res.staff === true) {
+      try { kino.storage.set(JR_CODE, code); } catch {}
+      return { message: "Código activo.", patch: { code_status: { type: "status", text: "Código activo" } } };
+    }
+    return { message: "Código no válido.", patch: { code_status: { type: "status", text: "Código no válido" } } };
+  }
+
+  return null;
 }
 
 function arranque() {
   try {
-    const sellos = ["betaApiKey", "proxyToken"]
-      .map((n) => n + "=" + estadoSello(n))
-      .join(" ");
     traza(
       "LAT-ADD v" +
         VERSION +
@@ -1323,16 +1404,7 @@ function arranque() {
         " " +
         (kino.lang || ""),
     );
-    traza("LAT-ADD sellos " + sellos);
-    traza("LAT-ADD puerta " + PUERTA + " " + (estadoSello("proxyToken") === "marcador" ? "listo" : "no disponible"));
-  } catch (e) {
-    // A log line is never allowed to be the reason the plugin fails to load.
-    try {
-      traza("LAT-ADD arranque: " + ((e && e.message) || e));
-    } catch {
-      /* nothing left to do */
-    }
-  }
+  } catch {}
 }
 
 arranque();
