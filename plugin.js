@@ -34,7 +34,7 @@ const CATALOGS = [
 const ITEM_ID = /^[A-Za-z0-9._~:-]{1,128}$/;
 
 const PLUGIN_ID = "lat-add";
-const VERSION = "3.2.2";
+const VERSION = "3.2.3";
 
 const TRAZAS_MAX = 100;
 const TRAZA_MAX = 300;
