@@ -34,7 +34,7 @@ const CATALOGS = [
 const ITEM_ID = /^[A-Za-z0-9._~:-]{1,128}$/;
 
 const PLUGIN_ID = "lat-add";
-const VERSION = "3.2.1";
+const VERSION = "3.2.2";
 
 const TRAZAS_MAX = 100;
 const TRAZA_MAX = 300;
@@ -96,10 +96,10 @@ async function statusSync() {
 }
 
 function statusReason(lines, error) {
-  if (error && error.code === "not_found") return "no_title";
-  if (error && error.code === "timeout") return "timeout";
   const has = (t) => lines.some((l) => l.indexOf(t) >= 0);
   if (has("fuentes=0")) return "no_sources";
+  if (error && error.code === "not_found") return "no_title";
+  if (error && error.code === "timeout") return "timeout";
   return "error";
 }
 
@@ -120,7 +120,10 @@ async function statusReport(ref, started, out, error) {
     if (left < 1000) return;
     const slim = lines.slice(-30).map((l) => String(l).slice(0, 160));
     let streams = 0;
+    let quality = "";
     if (out) {
+      const qm = /\b(2160p|1080p|720p|480p|360p|4k|sd)\b/i.exec(String(out.label || ""));
+      if (qm) quality = qm[1].toLowerCase() === "4k" ? "2160p" : qm[1];
       if (out.external && out.external.ref && out.external.ref.charAt(0) === "[") {
         try { streams = JSON.parse(out.external.ref).length; } catch { streams = 1; }
       } else {
@@ -137,6 +140,7 @@ async function statusReport(ref, started, out, error) {
           ms,
           ref: String(ref || "").slice(0, 120),
           streams,
+          quality,
           error: error ? String((error.code ? error.code + ": " : "") + (error.message || "")).slice(0, 300) : "",
           version: VERSION,
           app: String(kino.appVersion || "").slice(0, 20),
@@ -144,7 +148,7 @@ async function statusReport(ref, started, out, error) {
           logs: slim,
         },
       },
-      timeoutMs: Math.min(2000, left),
+      timeoutMs: Math.min(1500, left),
     });
     if (r.status === 401) {
       kino.storage.remove(STATUS_TOKEN);
@@ -1187,14 +1191,18 @@ export async function episodes(ref) {
  */
 async function resolveStream(ref) {
   const target = String(ref || "").trim();
-  if (!target || !ITEM_ID.test(target)) throw kino.error("not_found", "ref inválido");
+  if (!target || !ITEM_ID.test(target)) {
+    traza("LAT-ADD resolve ref_invalido");
+    throw kino.error("not_found", "ref inválido");
+  }
 
   const t0 = Date.now();
+  traza("LAT-ADD resolve start " + target);
   let data;
   try {
     data = await puerta("/v1/resolve?k=" + encodeURIComponent(target), 20000);
   } catch (e) {
-    traza("LAT-ADD resolve " + target + ": " + ((e && (e.code || e.message)) || e) + " ms=" + (Date.now() - t0));
+    traza("LAT-ADD resolve err " + target + " code=" + ((e && e.code) || "err") + " ms=" + (Date.now() - t0));
     if (e && e.code === "not_found") throw e;
     throw kino.error("unavailable", "Sin conexión con el servidor. Inténtalo de nuevo.");
   }
@@ -1213,7 +1221,12 @@ async function resolveStream(ref) {
     if (out.length >= 9) break;
   }
 
-  traza("LAT-ADD resolve " + target + " fuentes=" + out.length + " ms=" + (Date.now() - t0));
+  traza(
+    "LAT-ADD resolve " + target +
+      " fuentes=" + out.length +
+      (out[0] ? " top=" + out[0].label : "") +
+      " ms=" + (Date.now() - t0)
+  );
 
   if (!out.length) throw kino.error("not_found", "Esta fuente ya no tiene este título.");
 
@@ -1253,10 +1266,10 @@ export async function resolve(ref) {
   try {
     out = await resolveStream(ref);
   } catch (e) {
-    statusSend(ref, started, null, e);
+    await statusReport(ref, started, null, e);
     throw e;
   }
-  statusSend(ref, started, out, null);
+  await statusReport(ref, started, out, null);
   return out;
 }
 
