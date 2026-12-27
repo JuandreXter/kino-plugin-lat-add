@@ -185,9 +185,12 @@ function topFade() {
 
 // --- la barra de navegación de cristal (teléfono) ---------------------------
 //
-// Píldora con transparencia real: relleno degradado de surface a background, borde
-// superior blanco tenue, filete violeta interior y un brillo diagonal de cristal.
-// Las esquinas quedan fuera del trazo (alfa 0): la portada se ve detrás de la barra.
+// Píldora con transparencia real: cristal gris azulado iluminado arriba, más oscuro
+// abajo, con un borde blanco visible en todo el contorno (sobre todo arriba), filete
+// violeta interior y un brillo diagonal. El contorno claro es lo que hace que las
+// puntas redondas se lean sobre fondos oscuros; antes el relleno casi negro se perdía
+// contra el fondo y la barra parecía un rectángulo. Las esquinas quedan fuera del trazo
+// (alfa 0): la portada se ve detrás de la barra.
 
 function over(rgb, a, c, la) {
   const outA = a + la * (1 - a);
@@ -224,33 +227,33 @@ function navGlass() {
       const cov = inside / (ss * ss);
       if (!cov) continue;
       const t = y / (h - 1);
-      // Relleno: surface (#1E2542) arriba, surface (#151A2E) al medio, background abajo.
+      // Relleno: cristal gris azulado claro arriba, azul marino abajo.
       let rgb;
       let a;
-      if (t < 0.45) {
-        const u = t / 0.45;
-        rgb = [30 + (21 - 30) * u, 37 + (26 - 37) * u, 66 + (46 - 66) * u];
-        a = 0.74 + (0.68 - 0.74) * u;
+      if (t < 0.5) {
+        const u = t / 0.5;
+        rgb = [126 + (70 - 126) * u, 136 + (82 - 136) * u, 186 + (132 - 186) * u];
+        a = 0.52 + (0.64 - 0.52) * u;
       } else {
-        const u = (t - 0.45) / 0.55;
-        rgb = [21 + (11 - 21) * u, 26 + (13 - 26) * u, 46 + (26 - 46) * u];
-        a = 0.68 + (0.84 - 0.68) * u;
+        const u = (t - 0.5) / 0.5;
+        rgb = [70 + (22 - 70) * u, 82 + (28 - 82) * u, 132 + (54 - 132) * u];
+        a = 0.64 + (0.8 - 0.64) * u;
       }
       // Filete violeta del borde interior.
-      const edge = Math.max(0, 1 - d / 1.6);
+      const edge = Math.max(0, 1 - d / 2.0);
       if (edge > 0) {
         const c = [107, 91, 255];
-        ({ rgb, a } = over(rgb, a, c, edge * 0.26 * cov));
+        ({ rgb, a } = over(rgb, a, c, edge * 0.3 * cov));
       }
-      // Luz superior: línea blanca tenue donde pega el cristal con la luz.
-      const rim = Math.exp(-Math.max(0, d) / 1.4) * Math.max(0, 1 - t / 0.55);
+      // Contorno blanco: fuerte arriba, más suave abajo, en toda la píldora.
+      const rim = Math.exp(-Math.max(0, d) / 2.1) * (0.66 - 0.34 * t);
       if (rim > 0.01) {
-        ({ rgb, a } = over(rgb, a, [255, 255, 255], rim * 0.34 * cov));
+        ({ rgb, a } = over(rgb, a, [255, 255, 255], rim * cov));
       }
       // Reflejo diagonal suave.
       const band = Math.exp(-Math.pow((x / w + t * 0.55 - 0.26) / 0.13, 2));
       if (band > 0.01) {
-        ({ rgb, a } = over(rgb, a, [255, 255, 255], band * 0.07 * cov));
+        ({ rgb, a } = over(rgb, a, [255, 255, 255], band * 0.12 * cov));
       }
       const o = (y * w + x) * 4;
       px[o] = Math.round(rgb[0]);
