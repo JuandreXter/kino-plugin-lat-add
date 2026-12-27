@@ -34,23 +34,32 @@ const CATALOGS = [
 const ITEM_ID = /^[A-Za-z0-9._~:-]{1,128}$/;
 
 const PLUGIN_ID = "lat-add";
-const VERSION = "3.3.2";
+const VERSION = "3.3.3";
 
 const TRAZAS_MAX = 100;
 const TRAZA_MAX = 300;
 let trace = null;
 
-function traza(...args) {
+function pushTrace(lines, ...args) {
   try {
     const linea = args
       .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
       .join(" ")
       .slice(0, TRAZA_MAX);
-    if (linea && trace && trace.length < TRAZAS_MAX) trace.push(linea);
+    if (!linea) return;
+    if (Array.isArray(lines) && lines.length < TRAZAS_MAX) {
+      lines.push(linea);
+    } else if (trace && trace.length < TRAZAS_MAX) {
+      trace.push(linea);
+    }
   } catch {}
   try {
     kino.log(...args);
   } catch {}
+}
+
+function traza(...args) {
+  pushTrace(null, ...args);
 }
 
 // --- Status reporting (kino-status + vault) ----------------------------------
@@ -98,16 +107,24 @@ async function statusSync() {
 function statusReason(lines, error) {
   const has = (t) => lines.some((l) => l.indexOf(t) >= 0);
   if (has("fuentes=0")) return "no_sources";
+  if (has("ref_invalido")) return "no_title";
   if (error && error.code === "not_found") return "no_title";
   if (error && error.code === "timeout") return "timeout";
   return "error";
 }
 
-async function statusReport(ref, started, out, error) {
+function sanitizeTraceLine(line) {
+  return String(line || "")
+    .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/gi, "$1?***")
+    .replace(/\b(st|jr)_[0-9a-f]{16,}\b/gi, "$1_***")
+    .slice(0, TRAZA_MAX);
+}
+
+async function statusReport(ref, started, out, error, linesArg) {
   await null;
   try {
-    const lines = trace || [];
-    trace = null;
+    const lines = Array.isArray(linesArg) ? linesArg : (trace || []);
+    if (!Array.isArray(linesArg)) trace = null;
     let token = kino.storage.get(STATUS_TOKEN);
     if (!token) {
       await statusSync();
@@ -118,7 +135,7 @@ async function statusReport(ref, started, out, error) {
     const ms = Date.now() - started;
     const left = 19000 - ms;
     if (left < 1000) return;
-    const slim = lines.slice(-30).map((l) => String(l).slice(0, 160));
+    const slim = lines.slice(-TRAZAS_MAX).map(sanitizeTraceLine).filter(Boolean);
     let streams = 0;
     let quality = "";
     if (out) {
@@ -148,13 +165,18 @@ async function statusReport(ref, started, out, error) {
           logs: slim,
         },
       },
-      timeoutMs: Math.min(1500, left),
+      timeoutMs: Math.min(2500, left),
     });
     if (r.status === 401) {
       kino.storage.remove(STATUS_TOKEN);
       kino.storage.remove(STATUS_AT);
     }
-    kino.storage.remove(STATUS_FAIL_AT);
+    if (r.ok) {
+      kino.storage.remove(STATUS_FAIL_AT);
+    } else {
+      try { kino.storage.set(STATUS_FAIL_AT, String(Date.now())); } catch {}
+      traza("status report http " + r.status);
+    }
   } catch (e) {
     try { kino.storage.set(STATUS_FAIL_AT, String(Date.now())); } catch {}
     traza("status report error " + (e && e.code ? e.code : "unknown"));
@@ -1409,20 +1431,23 @@ export async function episodes(ref) {
  * never written here. A title the door has nothing for comes back as an empty list, and an empty
  * list is a sentence the person can read, not an error.
  */
-async function resolveStream(ref) {
+async function resolveStream(ref, lines) {
   const target = String(ref || "").trim();
+  const note = (...args) => pushTrace(lines, ...args);
   if (!target || !ITEM_ID.test(target)) {
-    traza("LAT-ADD resolve ref_invalido");
+    note("LAT-ADD resolve ref_invalido");
     throw kino.error("not_found", "ref inválido");
   }
 
   const t0 = Date.now();
-  traza("LAT-ADD resolve start " + target);
+  note("LAT-ADD resolve start " + target);
   let data;
   try {
     data = await puerta("/v1/resolve?k=" + encodeURIComponent(target), 20000);
   } catch (e) {
-    traza("LAT-ADD resolve err " + target + " code=" + ((e && e.code) || "err") + " ms=" + (Date.now() - t0));
+    const code = (e && e.code) || "err";
+    const msg = String((e && e.message) || "").replace(/\s+/g, " ").slice(0, 140);
+    note("LAT-ADD resolve err " + target + " code=" + code + (msg ? " msg=" + msg : "") + " ms=" + (Date.now() - t0));
     if (e && e.code === "not_found") throw e;
     throw kino.error("unavailable", "Sin conexión con el servidor. Inténtalo de nuevo.");
   }
@@ -1441,9 +1466,19 @@ async function resolveStream(ref) {
     if (out.length >= 9) break;
   }
 
-  traza(
+  const isPhoneResolveUrl = (url) =>
+    /\/stream\/(?:movie|series)\/[^/?#]+\.json(?:$|[?#])/i.test(String(url || ""));
+  const direct = out.filter((item) => !isPhoneResolveUrl(item.url));
+  const phone = out.filter((item) => isPhoneResolveUrl(item.url));
+  const route = direct.length ? "direct" : (phone.length ? "jrle" : "none");
+
+  note(
     "LAT-ADD resolve " + target +
+      " crudos=" + crudos.length +
       " fuentes=" + out.length +
+      " direct=" + direct.length +
+      " phone=" + phone.length +
+      " route=" + route +
       (out[0] ? " top=" + out[0].label : "") +
       " ms=" + (Date.now() - t0)
   );
@@ -1454,11 +1489,6 @@ async function resolveStream(ref) {
     target,
     out.map((item) => ({ id: copyId(item.url), label: item.label }))
   );
-
-  const isPhoneResolveUrl = (url) =>
-    /\/stream\/(?:movie|series)\/[^/?#]+\.json(?:$|[?#])/i.test(String(url || ""));
-  const direct = out.filter((item) => !isPhoneResolveUrl(item.url));
-  const phone = out.filter((item) => isPhoneResolveUrl(item.url));
 
   if (direct.length) {
     const stream = { url: direct[0].url, label: direct[0].label, expiresInSeconds: direct[0].expiresInSeconds };
@@ -1481,15 +1511,15 @@ async function resolveStream(ref) {
 
 export async function resolve(ref) {
   const started = Date.now();
-  trace = [];
+  const lines = [];
   let out;
   try {
-    out = await resolveStream(ref);
+    out = await resolveStream(ref, lines);
   } catch (e) {
-    await statusReport(ref, started, null, e);
+    await statusReport(ref, started, null, e, lines);
     throw e;
   }
-  await statusReport(ref, started, out, null);
+  await statusReport(ref, started, out, null, lines);
   return out;
 }
 
