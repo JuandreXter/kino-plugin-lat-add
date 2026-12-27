@@ -1,0 +1,33 @@
+# Local stand-ins the kit writes; never commit a real secret value.
+.kino-storage.json
+.kino-cookies.json
+.kino-shared.json
+.kino-secrets.json
+
+# The author key. It signs every update; in git it would sign them for anyone who reads the repo.
+*.pem
+
+# The keepalive's own credentials and its run history.
+activity/config.json
+activity/state.json
+
+# Vendored SDK, generated dumps and local tooling — kept on disk, never published.
+_sdk/
+sdk/
+node_modules/
+conversacion.json
+AGENTS.md
+contract.json
+kino.d.ts
+palette.mjs
+img/gen.mjs
+
+# Internal build plan. Architecture, failover and test matrix — never public.
+plan.md
+
+# Local benches: suites, fixtures, caches and one-shot scripts.
+_test-*
+_fixtures/
+_surgery*.mjs
+.wrangler/
+.freebuff/

@@ -1,0 +1,97 @@
+{
+  "id": "lat-add",
+  "name": "latinoHQ",
+  "version": "3.3.2",
+  "apiVersion": 38,
+  "entry": "plugin.js",
+  "icon": "icon.png",
+  "description": "Catálogo latino con reproducción directa: películas, series, anime y K-Dramas. Pantalla inmersiva con héroe grande y reporte de copias.",
+  "author": "LAT-ADD",
+  "homepage": "https://lat-add.com",
+  "hosts": [
+    "lat-add.juandrexter.workers.dev",
+    "status.juandrexter.workers.dev",
+    "secrets.kinoverse.app"
+  ],
+  "fetchHosts": "any",
+  "streamHosts": "any",
+  "capabilities": [
+    "screen",
+    "search",
+    "home",
+    "browse",
+    "episodes",
+    "resolve",
+    "externalResolve",
+    "playerSlot",
+    "storageLarge",
+    "identity",
+    "vault"
+  ],
+  "panel": {
+    "label": "Copias",
+    "labelEn": "Copies",
+    "icon": "copy"
+  },
+  "slot": {
+    "surfaces": [
+      "tv",
+      "phone"
+    ],
+    "elements": [
+      {
+        "id": "copies",
+        "kind": "button",
+        "mode": "overlay",
+        "label": "Copias",
+        "icon": "copy"
+      }
+    ]
+  },
+  "externalResolver": {
+    "package": "com.juanresolve.localengine",
+    "apk": {
+      "url": "https://github.com/JuandreXter/kino-plugin-lat-add/releases/download/engine-v1.0.34/JuanResolveLocalEngine.apk",
+      "sha256": "a74634bd8664a454bf569384e970c99f1d41069fcdc33aeb6881d4fc36f73799",
+      "label": "JuanResolve Local Engine"
+    }
+  },
+  "categories": [
+    "movies",
+    "series",
+    "anime"
+  ],
+  "color": "#6B5BFF",
+  "screen": {
+    "label": "latinoHQ",
+    "labelEn": "latinoHQ",
+    "icon": "movie",
+    "menuOpens": "screen",
+    "opensFrom": [
+      "menu",
+      "settings"
+    ],
+    "settingsButton": {
+      "label": "Abrir latinoHQ",
+      "labelEn": "Open latinoHQ"
+    },
+    "settingsIn": "screen"
+  },
+  "section": {
+    "label": "latinoHQ"
+  },
+  "theme": {
+    "accent": "#6B5BFF",
+    "onAccent": "#FFFFFF",
+    "background": "#0B0D1A",
+    "surface": "#151A2E",
+    "highlight": "#F2F3FF"
+  },
+  "secrets": {
+    "proxyToken": "kino-sealed:v1:bMxVYHsTtzN56WWTEQ87QN7WhdusgFA4ez8FVY6fLSIWQPiyWJ9z232DXrqmE54KIxLe-2C3HoM33SfeCiqE-pai7QhQ1p_giEFTe6UVMNBiLWi_zqhwgmgEPcpaGyjT2LBzYtiUWQ"
+  },
+  "signature": {
+    "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
+    "value": "e756abba6a840ff258adbfc59edd575049424d26dce2cf1395bd3c6970778731ab1048d4826d2d30ac173e51130d08af9e4f4a6062f1caaaf287b29445a53f01"
+  }
+}
