@@ -1,7 +1,7 @@
 {
   "id": "lat-add",
   "name": "latinoHQ",
-  "version": "3.3.4",
+  "version": "3.3.5",
   "apiVersion": 38,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -22,6 +22,7 @@
     "browse",
     "episodes",
     "resolve",
+    "byteSource",
     "externalResolve",
     "playerSlot",
     "storageLarge",
@@ -92,6 +93,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "2350ebeb37311ff8fe89b27fecd6ef2c8d4f1184f49919e4d76c0bb999734869f45d2a0c1c03876a841d86eb8eff40e23e932395bdb700fb2648da16d5885b0f"
+    "value": "6cd4d0b620fedc05ede6a02e0d777579d564d59fd39a0266b60ef077f91702202740c820f5f9c1adeab7a62f7caad6ad294f1259c33404bd9e4f0047458e590b"
   }
 }

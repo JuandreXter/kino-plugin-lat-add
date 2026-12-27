@@ -34,7 +34,7 @@ const CATALOGS = [
 const ITEM_ID = /^[A-Za-z0-9._~:-]{1,128}$/;
 
 const PLUGIN_ID = "lat-add";
-const VERSION = "3.3.4";
+const VERSION = "3.3.5";
 
 const TRAZAS_MAX = 100;
 const TRAZA_MAX = 300;
@@ -1453,9 +1453,19 @@ async function resolveStream(ref, lines) {
   }
 
   const crudos = Array.isArray(data.urls) ? data.urls : [];
+  const cryptItem = crudos.find(
+    (u) =>
+      u &&
+      u.crypt === true &&
+      typeof u.url === "string" &&
+      /^https:\/\//i.test(u.url) &&
+      Number.isSafeInteger(Number(u.size)) &&
+      Number(u.size) > 0 &&
+      /^[0-9a-f]{16}0000000000000000$/i.test(String(u.iv || ""))
+  );
   const out = [];
   for (const u of crudos) {
-    if (!u || typeof u.url !== "string" || !/^https?:\/\//i.test(u.url)) continue;
+    if (!u || u.crypt === true || typeof u.url !== "string" || !/^https?:\/\//i.test(u.url)) continue;
     const label = String(u.label || "Servidor").slice(0, 48);
     const expira = Number(u.expiresInSeconds);
     out.push({
@@ -1464,6 +1474,30 @@ async function resolveStream(ref, lines) {
       expiresInSeconds: Number.isFinite(expira) && expira > 0 ? Math.min(86400, Math.round(expira)) : DEFAULT_EXPIRY_S,
     });
     if (out.length >= 9) break;
+  }
+
+  if (cryptItem && hasJcvKey()) {
+    const handle = jcvSaveHandle(target, {
+      url: cryptItem.url,
+      size: Math.trunc(Number(cryptItem.size)),
+      iv: String(cryptItem.iv).toLowerCase(),
+      mime: String(cryptItem.mime || "video/mp4").slice(0, 48),
+    });
+    const cryptLabel = String(cryptItem.label || "JuanCryptVideo").slice(0, 48);
+    note("LAT-ADD resolve " + target + " fuentes=" + (out.length + 1) + " route=crypt top=" + cryptLabel + " ms=" + (Date.now() - t0));
+    jrPanelSave(target, [{ id: copyId(handle), label: cryptLabel }, ...out.map((item) => ({ id: copyId(item.url), label: item.label }))]);
+    const stream = {
+      source: "plugin",
+      handle,
+      size: Math.trunc(Number(cryptItem.size)),
+      mime: String(cryptItem.mime || "video/mp4").slice(0, 48),
+      label: cryptLabel,
+      expiresInSeconds: 86400,
+    };
+    const isPhoneOnly = (url) => /\/stream\/(?:movie|series)\/[^/?#]+\.json(?:$|[?#])/i.test(String(url || ""));
+    const directAlts = out.filter((item) => !isPhoneOnly(item.url));
+    if (directAlts.length) stream.alternatives = directAlts.slice(0, 8);
+    return stream;
   }
 
   const isPhoneResolveUrl = (url) =>
@@ -1507,6 +1541,78 @@ async function resolveStream(ref, lines) {
     label: phone[0].label,
     expiresInSeconds: phone[0].expiresInSeconds,
   };
+}
+
+// --- Encrypted byteSource (JuanCryptVideo) -----------------------------------
+
+const JCV_STORAGE = "jcv.handles";
+const jcvMem = new Map();
+
+function hasJcvKey() {
+  try {
+    return !!kino.secret("jcvKey");
+  } catch {
+    return false;
+  }
+}
+
+function jcvSaveHandle(ref, entry) {
+  const handle = "jcv:" + String(ref || "").slice(0, 120);
+  jcvMem.set(handle, entry);
+  try {
+    const map = JSON.parse(kino.storage.get(JCV_STORAGE) || "{}") || {};
+    map[handle] = entry;
+    const keys = Object.keys(map);
+    if (keys.length > 24) {
+      for (const k of keys.slice(0, keys.length - 20)) delete map[k];
+    }
+    kino.storage.set(JCV_STORAGE, JSON.stringify(map));
+  } catch {}
+  return handle;
+}
+
+function jcvGetHandle(handle) {
+  const h = String(handle || "");
+  if (jcvMem.has(h)) return jcvMem.get(h);
+  try {
+    const map = JSON.parse(kino.storage.get(JCV_STORAGE) || "{}") || {};
+    const entry = map[h] || null;
+    if (entry) jcvMem.set(h, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+export async function read({ handle, offset, length }) {
+  const entry = jcvGetHandle(handle);
+  if (!entry || !entry.url || !entry.iv) throw kino.error("not_found", "Fuente no disponible.");
+  const start = Number(offset);
+  const len = Number(length);
+  if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(len) || len <= 0) {
+    throw kino.error("bad_request", "Rango inválido.");
+  }
+  const end = Math.min(entry.size - 1, start + len - 1);
+  if (end < start) return { bytes: "" };
+
+  const r = await kino.fetch(entry.url, {
+    headers: { Range: "bytes=" + start + "-" + end },
+    maxBytes: (end - start + 1) + 16,
+    timeoutMs: 18000,
+  });
+  if (r.status !== 206) throw kino.error("unavailable", "El servidor no aceptó Range.");
+
+  const block = BigInt(start) / 16n;
+  const iv = entry.iv.slice(0, 16) + block.toString(16).padStart(16, "0");
+  const bytes = kino.crypto.decrypt("aes-256-ctr", {
+    key: kino.secret("jcvKey"),
+    iv,
+    ivEncoding: "hex",
+    data: r.base64(),
+    inputEncoding: "base64",
+    outputEncoding: "base64",
+  });
+  return { bytes };
 }
 
 export async function resolve(ref) {
