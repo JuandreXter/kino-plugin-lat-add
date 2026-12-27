@@ -34,7 +34,7 @@ const CATALOGS = [
 const ITEM_ID = /^[A-Za-z0-9._~:-]{1,128}$/;
 
 const PLUGIN_ID = "lat-add";
-const VERSION = "3.3.6";
+const VERSION = "3.3.7";
 
 const TRAZAS_MAX = 100;
 const TRAZA_MAX = 300;
@@ -1517,7 +1517,21 @@ async function resolveStream(ref, lines) {
       " ms=" + (Date.now() - t0)
   );
 
-  if (!out.length) throw kino.error("not_found", "Esta fuente ya no tiene este título.");
+  if (!out.length) {
+    if (/^tt\d{5,12}(?::\d{1,3}:\d{1,5})?$/i.test(target)) {
+      note("LAT-ADD resolve " + target + " route=jrle_ref ms=" + (Date.now() - t0));
+      return {
+        external: {
+          protocol: "juanresolve-local",
+          ref: JSON.stringify({ r: target, l: "JuanResolve | 1080p" }),
+          resolver: "com.juanresolve.localengine",
+        },
+        label: "JuanResolve | 1080p",
+        expiresInSeconds: DEFAULT_EXPIRY_S,
+      };
+    }
+    throw kino.error("not_found", "Esta fuente ya no tiene este título.");
+  }
 
   jrPanelSave(
     target,
