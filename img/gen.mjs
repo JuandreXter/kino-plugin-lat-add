@@ -159,6 +159,131 @@ function logo() {
   return { w: size, h: size, px };
 }
 
+// --- el degradado superior: fondo del tema arriba, transparente abajo --------
+//
+// Mismo truco que el scrim: 2048 x 128 para que `fit: "cover"` escale por el alto y
+// recorte sólo el ancho (todas las filas son iguales). Deja oscura la banda del estado
+// y las luces del borde superior sobre la portada.
+
+function topFade() {
+  const w = 2048;
+  const h = 128;
+  const px = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const t = y / (h - 1);
+    const a = Math.round(235 * Math.pow(1 - t, 1.7));
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      px[o] = FONDO[0];
+      px[o + 1] = FONDO[1];
+      px[o + 2] = FONDO[2];
+      px[o + 3] = a;
+    }
+  }
+  return { w, h, px };
+}
+
+// --- la barra de navegación de cristal (teléfono) ---------------------------
+//
+// Píldora con transparencia real: relleno degradado de surface a background, borde
+// superior blanco tenue, filete violeta interior y un brillo diagonal de cristal.
+// Las esquinas quedan fuera del trazo (alfa 0): la portada se ve detrás de la barra.
+
+function over(rgb, a, c, la) {
+  const outA = a + la * (1 - a);
+  if (outA <= 0) return { rgb, a: 0 };
+  const mix = (i) => (c[i] * la + rgb[i] * a * (1 - la)) / outA;
+  return { rgb: [mix(0), mix(1), mix(2)], a: outA };
+}
+
+function navGlass() {
+  const w = 720;
+  const h = 160;
+  const r = h / 2;
+  const ss = 3;
+  const px = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Distancia con signo a la píldora (positiva dentro) para el borde suave.
+      const cx = Math.min(Math.max(x + 0.5, r), w - r);
+      const cy = h / 2;
+      const dx = x + 0.5 - cx;
+      const dy = y + 0.5 - cy;
+      const d = r - Math.sqrt(dx * dx + dy * dy);
+      let inside = 0;
+      for (let j = 0; j < ss; j++) {
+        for (let i = 0; i < ss; i++) {
+          const sx = x + (i + 0.5) / ss;
+          const sy = y + (j + 0.5) / ss;
+          const qx = Math.min(Math.max(sx, r), w - r);
+          const gx = sx - qx;
+          const gy = sy - h / 2;
+          if (gx * gx + gy * gy <= r * r) inside++;
+        }
+      }
+      const cov = inside / (ss * ss);
+      if (!cov) continue;
+      const t = y / (h - 1);
+      // Relleno: surface (#1E2542) arriba, surface (#151A2E) al medio, background abajo.
+      let rgb;
+      let a;
+      if (t < 0.45) {
+        const u = t / 0.45;
+        rgb = [30 + (21 - 30) * u, 37 + (26 - 37) * u, 66 + (46 - 66) * u];
+        a = 0.74 + (0.68 - 0.74) * u;
+      } else {
+        const u = (t - 0.45) / 0.55;
+        rgb = [21 + (11 - 21) * u, 26 + (13 - 26) * u, 46 + (26 - 46) * u];
+        a = 0.68 + (0.84 - 0.68) * u;
+      }
+      // Filete violeta del borde interior.
+      const edge = Math.max(0, 1 - d / 1.6);
+      if (edge > 0) {
+        const c = [107, 91, 255];
+        ({ rgb, a } = over(rgb, a, c, edge * 0.26 * cov));
+      }
+      // Luz superior: línea blanca tenue donde pega el cristal con la luz.
+      const rim = Math.exp(-Math.max(0, d) / 1.4) * Math.max(0, 1 - t / 0.55);
+      if (rim > 0.01) {
+        ({ rgb, a } = over(rgb, a, [255, 255, 255], rim * 0.34 * cov));
+      }
+      // Reflejo diagonal suave.
+      const band = Math.exp(-Math.pow((x / w + t * 0.55 - 0.26) / 0.13, 2));
+      if (band > 0.01) {
+        ({ rgb, a } = over(rgb, a, [255, 255, 255], band * 0.07 * cov));
+      }
+      const o = (y * w + x) * 4;
+      px[o] = Math.round(rgb[0]);
+      px[o + 1] = Math.round(rgb[1]);
+      px[o + 2] = Math.round(rgb[2]);
+      px[o + 3] = Math.round(Math.min(1, a) * cov * 255);
+    }
+  }
+  return { w, h, px };
+}
+
+// --- el halo del icono activo de la barra -----------------------------------
+
+function navGlow() {
+  const w = 144;
+  const h = 96;
+  const px = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (x + 0.5 - w / 2) / 58;
+      const dy = (y + 0.5 - h / 2) / 36;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      const a = d >= 1 ? 0 : Math.pow(1 - d, 2.2) * 0.78;
+      const o = (y * w + x) * 4;
+      px[o] = 126;
+      px[o + 1] = 108;
+      px[o + 2] = 255;
+      px[o + 3] = Math.round(a * 255);
+    }
+  }
+  return { w, h, px };
+}
+
 // --- escribir los PNG y pegarlos en plugin.js -------------------------------
 
 function dataUrl(buf) {
@@ -175,18 +300,22 @@ function patch(source, name, url) {
 }
 
 mkdirSync(here, { recursive: true });
-const s = scrim();
-const l = logo();
-const sBuf = png(s.w, s.h, s.px);
-const lBuf = png(l.w, l.h, l.px);
-writeFileSync(join(here, "scrim.png"), sBuf);
-writeFileSync(join(here, "logo.png"), lBuf);
+const assets = [
+  ["SCRIM", "scrim.png", scrim()],
+  ["LOGO", "logo.png", logo()],
+  ["TOP_FADE", "top-fade.png", topFade()],
+  ["NAV_GLASS", "nav-glass.png", navGlass()],
+  ["NAV_GLOW", "nav-glow.png", navGlow()],
+];
 
 let src = readFileSync(PLUGIN, "utf8");
-src = patch(src, "SCRIM", dataUrl(sBuf));
-src = patch(src, "LOGO", dataUrl(lBuf));
+for (const [name, file, img] of assets) {
+  const buf = png(img.w, img.h, img.px);
+  const url = dataUrl(buf);
+  if (url.length > 200000) throw new Error(`${name}: data URL de ${url.length} chars, Kino admite 200000`);
+  writeFileSync(join(here, file), buf);
+  src = patch(src, name, url);
+  console.log(`${file.padEnd(14)} ${String(buf.length).padStart(6)} bytes  (${url.length} chars de data URL)`);
+}
 writeFileSync(PLUGIN, src, "utf8");
-
-console.log(`scrim.png  ${sBuf.length} bytes  (${dataUrl(sBuf).length} chars de data URL)`);
-console.log(`logo.png   ${lBuf.length} bytes  (${dataUrl(lBuf).length} chars de data URL)`);
 console.log("plugin.js actualizado");
