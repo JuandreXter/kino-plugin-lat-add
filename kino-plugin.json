@@ -1,7 +1,7 @@
 {
   "id": "lat-add",
   "name": "latinoHQ",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "apiVersion": 38,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -92,6 +92,6 @@
   },
   "signature": {
     "authorKey": "0036d8031405ef39f52a4c120617f46a8db166fa23867367f7ae68360f7e31cd",
-    "value": "8a4efb231fba8e42ef2e89ce7fa5205ca52ed9a025a0c00e926f3a0d2457d34072ddba4587beecde74799def3fd96d40937afa188873193aa6dab59f956aac05"
+    "value": "014bf026fbc5b67957bc3f86dca45ed23e4cdc206b469144cde77201b68aef3199b0c09b99b8d9d789f1b02b95ace679693b94faee78ba5405086a874b96c60e"
   }
 }
