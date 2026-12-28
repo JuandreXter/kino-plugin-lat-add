@@ -34,7 +34,7 @@ const CATALOGS = [
 const ITEM_ID = /^[A-Za-z0-9._~:-]{1,128}$/;
 
 const PLUGIN_ID = "lat-add";
-const VERSION = "3.3.10";
+const VERSION = "3.3.11";
 
 const TRAZAS_MAX = 100;
 const TRAZA_MAX = 300;
@@ -1439,11 +1439,15 @@ async function resolveStream(ref, lines) {
     throw kino.error("not_found", "ref inválido");
   }
 
+  const jcvMatch = /^(.*)~jcv(\d+)$/.exec(target);
+  const cleanTarget = jcvMatch ? jcvMatch[1] : target;
+  const jcvIndex = jcvMatch ? Number(jcvMatch[2]) : 0;
+
   const t0 = Date.now();
   note("LAT-ADD resolve start " + target);
   let data;
   try {
-    data = await puerta("/v1/resolve?k=" + encodeURIComponent(target), 20000);
+    data = await puerta("/v1/resolve?k=" + encodeURIComponent(cleanTarget), 20000);
   } catch (e) {
     const code = (e && e.code) || "err";
     const msg = String((e && e.message) || "").replace(/\s+/g, " ").slice(0, 140);
@@ -1453,7 +1457,7 @@ async function resolveStream(ref, lines) {
   }
 
   const crudos = Array.isArray(data.urls) ? data.urls : [];
-  const cryptItem = crudos.find(
+  const cryptItems = crudos.filter(
     (u) =>
       u &&
       u.crypt === true &&
@@ -1476,16 +1480,38 @@ async function resolveStream(ref, lines) {
     if (out.length >= 9) break;
   }
 
-  if (cryptItem && hasJcvKey()) {
-    const handle = jcvSaveHandle(target, {
+  if (cryptItems.length && hasJcvKey()) {
+    const pickedIdx = jcvIndex >= 0 && jcvIndex < cryptItems.length ? jcvIndex : 0;
+    const cryptItem = cryptItems[pickedIdx];
+    const handle = jcvSaveHandle(cleanTarget + "~" + pickedIdx, {
       url: cryptItem.url,
       size: Math.trunc(Number(cryptItem.size)),
       iv: String(cryptItem.iv).toLowerCase(),
       mime: String(cryptItem.mime || "video/mp4").slice(0, 48),
     });
     const cryptLabel = String(cryptItem.label || "JuanCryptVideo").slice(0, 48);
-    note("LAT-ADD resolve " + target + " fuentes=" + (out.length + 1) + " route=crypt top=" + cryptLabel + " ms=" + (Date.now() - t0));
-    jrPanelSave(target, [{ id: copyId(handle), label: cryptLabel }, ...out.map((item) => ({ id: copyId(item.url), label: item.label }))]);
+    note(
+      "LAT-ADD resolve " +
+        target +
+        " fuentes=" +
+        (out.length + cryptItems.length) +
+        " route=crypt idx=" +
+        pickedIdx +
+        " top=" +
+        cryptLabel +
+        " ms=" +
+        (Date.now() - t0)
+    );
+    jrPanelSave(
+      cleanTarget,
+      [
+        ...cryptItems.map((c, idx) => ({
+          id: copyId(cleanTarget + "~" + idx),
+          label: String(c.label || "JuanCryptVideo").slice(0, 48),
+        })),
+        ...out.map((item) => ({ id: copyId(item.url), label: item.label })),
+      ]
+    );
     const stream = {
       source: "plugin",
       handle,
@@ -1494,9 +1520,19 @@ async function resolveStream(ref, lines) {
       label: cryptLabel,
       expiresInSeconds: 86400,
     };
+    const alts = [];
+    for (let idx = 0; idx < cryptItems.length; idx++) {
+      if (idx === pickedIdx) continue;
+      alts.push({
+        ref: cleanTarget + "~jcv" + idx,
+        label: String(cryptItems[idx].label || "JuanCryptVideo").slice(0, 48),
+      });
+    }
     const isPhoneOnly = (url) => /\/stream\/(?:movie|series)\/[^/?#]+\.json(?:$|[?#])/i.test(String(url || ""));
-    const directAlts = out.filter((item) => !isPhoneOnly(item.url));
-    if (directAlts.length) stream.alternatives = directAlts.slice(0, 8);
+    for (const item of out) {
+      if (!isPhoneOnly(item.url)) alts.push(item);
+    }
+    if (alts.length) stream.alternatives = alts.slice(0, 8);
     return stream;
   }
 
