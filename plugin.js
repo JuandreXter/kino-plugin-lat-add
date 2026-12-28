@@ -1386,6 +1386,27 @@ function airDate(released) {
   return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : undefined;
 }
 
+export async function details(ref) {
+  await null;
+  const id = String(ref || "").trim();
+  if (!ITEM_ID.test(id)) return null;
+  try {
+    const d = await puerta("/v1/catalog?detail=" + encodeURIComponent(id), 8000);
+    if (!d || typeof d !== "object" || !d.title) return null;
+    const out = { title: String(d.title).slice(0, 200) };
+    if (d.overview) out.overview = String(d.overview).slice(0, 2000);
+    if (typeof d.poster === "string" && /^https?:\/\//i.test(d.poster)) out.poster = d.poster;
+    if (typeof d.backdrop === "string" && /^https?:\/\//i.test(d.backdrop)) out.backdrop = d.backdrop;
+    if (d.year) out.year = String(d.year).slice(0, 4);
+    if (typeof d.rating === "number" && d.rating > 0) out.rating = d.rating;
+    if (Array.isArray(d.genres) && d.genres.length) out.genres = d.genres.slice(0, 6);
+    if (Number.isInteger(d.runtimeMinutes) && d.runtimeMinutes > 0) out.runtimeMinutes = d.runtimeMinutes;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 export async function episodes(ref) {
   await null;
   const id = String(ref || "").trim();
